@@ -6,6 +6,17 @@
 
 **A local-first, end-to-end encrypted Linux + Android AI companion** with **0.27s GPU voice recognition**, **256-dim neural owner voice lock**, a **floating Wayland HUD**, **SQLite Knowledge Graph + Reinforcement Learning memory**, and native **DevOps, Linux, Chrome, and MCP tools**.
 
+<p align="center">
+  <img src="docs/assets/demo-preview.gif" alt="Cyrus Link Live Demo" width="800" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/dashboard.png" alt="Cyrus Link Midnight Signal Dashboard" width="48%" />
+  <img src="docs/assets/laptop-controls.png" alt="Cyrus Link Laptop & DevOps Controls" width="48%" />
+</p>
+
+> **Full narrated video**: [`demo/cyrus-demo.webm`](demo/cyrus-demo.webm) · **Download release & quickstart**: [Releases (`v1.0.0`)](https://github.com/MANISHUKIRADE/cyrus-link/releases)
+
 ---
 
 ## Why Cyrus Link?
@@ -45,8 +56,13 @@ Most open-source AI assistants are either chat-only UIs or fragile scripts. **Cy
 
 ---
 
-## Quick Start (Linux)
+## Quick Start (Linux — 1-Line Install)
 
+```bash
+curl -fsSL https://raw.githubusercontent.com/MANISHUKIRADE/cyrus-link/main/scripts/quickstart.sh | bash
+```
+
+Or clone manually:
 ```bash
 git clone https://github.com/MANISHUKIRADE/cyrus-link.git
 cd cyrus-link
