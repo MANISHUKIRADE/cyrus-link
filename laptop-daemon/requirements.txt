@@ -1,0 +1,7 @@
+# Core (already installed on most Linux desktops):
+cryptography>=42.0.0
+psutil>=5.9.0
+
+# Optional enhancements (auto-detected if installed):
+# zeroconf>=0.132.0   # Local Wi-Fi mDNS auto-discovery
+# qrcode>=7.4.2       # ASCII QR code rendering in terminal

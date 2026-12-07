@@ -1,0 +1,51 @@
+# Secrets, credentials, and personal runtime state (NEVER commit!)
+.env
+.env.*
+env
+*.pem
+*.key
+*.crt
+*.p12
+*service_account*.json
+gcp_service_account.json
+voiceprint.json
+assistant_config.json
+cloud_usage.json
+proactive_rules.json
+paired_devices.json
+identity.json
+tts_speaking.lock
+tts_speaking.state
+*.sqlite
+*.sqlite3
+*.db
+.cyrus-notes/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Node / Web
+node_modules/
+dist/
+.DS_Store
+
+# Android / Gradle
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Logs & temporary recordings
+*.log
+*.wav
+*.mp3
+*.tmp

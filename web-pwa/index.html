@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#06040d" />
+  <meta name="color-scheme" content="dark" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="preload" href="/assets/fonts/sora-var.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/assets/fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/styles.css" />
+  <title>Cyrus Link</title>
+</head>
+<body>
+  <div class="ambient" aria-hidden="true">
+    <span class="bloom bloom-a"></span>
+    <span class="bloom bloom-b"></span>
+    <span class="bloom bloom-c"></span>
+  </div>
+
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <linearGradient id="g-accent" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#a78bfa" />
+        <stop offset="1" stop-color="#e879f9" />
+      </linearGradient>
+      <linearGradient id="g-cyan" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#67e8f9" />
+        <stop offset="1" stop-color="#818cf8" />
+      </linearGradient>
+      <linearGradient id="g-mint" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#6ee7b7" />
+        <stop offset="1" stop-color="#22d3ee" />
+      </linearGradient>
+    </defs>
+  </svg>
+
+  <div class="app">
+    <!-- ───────────── Sidebar ───────────── -->
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-word" id="brand-name">Cyrus</span>
+      </div>
+
+      <button id="btn-new-chat" type="button" class="btn-cta">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        <span>New conversation</span>
+      </button>
+
+      <nav class="nav" aria-label="Primary">
+        <button type="button" class="active" data-tab="assistant">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M8.5 12.5c1 1.6 2.2 2.2 3.5 2.2s2.5-.6 3.5-2.2" /></svg>
+          <span>Assistant</span>
+        </button>
+        <button type="button" data-tab="control">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>
+          <span>Controls</span>
+        </button>
+        <button type="button" data-tab="input">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3.5" /><path d="M3.5 14.5h17M12 14.5v5" /></svg>
+          <span>Trackpad</span>
+        </button>
+        <button type="button" data-tab="terminal">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 4 4-4 4M12 16h7" /></svg>
+          <span>Terminal</span>
+        </button>
+        <button type="button" data-tab="files">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" /></svg>
+          <span>Files</span>
+        </button>
+        <button type="button" data-tab="settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6" /></svg>
+          <span>Settings</span>
+        </button>
+      </nav>
+
+      <div class="side-section">
+        <div class="side-label">
+          <span>Recent</span>
+          <button id="btn-voice-log-refresh" type="button" class="text-btn" aria-label="Refresh recent">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" /></svg>
+          </button>
+        </div>
+        <div id="recent-list" class="recent-list">
+          <p class="empty-note">Your voice conversations will appear here.</p>
+        </div>
+      </div>
+
+      <div class="link-card">
+        <div class="link-row">
+          <span id="status-dot" class="dot"></span>
+          <span id="status-text" class="link-text">Connecting</span>
+        </div>
+        <div class="link-actions">
+          <button id="btn-mode" type="button" class="chip" title="Switch between Wi-Fi and internet relay">Wi-Fi</button>
+          <button id="btn-pair-open" type="button" class="chip chip-accent">Pair Pixel</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ───────────── Stage ───────────── -->
+    <main class="stage">
+      <header class="stage-top">
+        <div class="mobile-brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-word">Cyrus</span>
+        </div>
+        <div class="page-crumb" id="page-crumb">Assistant</div>
+        <div class="stage-top-right">
+          <label class="model-pill" title="Which brain answers">
+            <span class="model-dot"></span>
+            <select id="ai-provider" aria-label="AI provider">
+              <option value="auto">Auto</option>
+              <option value="claude">Claude</option>
+              <option value="gemini">Gemini</option>
+            </select>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
+          </label>
+        </div>
+      </header>
+
+      <!-- Assistant -->
+      <section id="tab-assistant" class="view view-assistant active">
+        <div id="proactive-box" class="alert-strip" hidden>
+          <div class="alert-head">
+            <span class="alert-pulse"></span>
+            <strong>Guardian noticed something</strong>
+            <button id="btn-alerts-clear" type="button" class="text-btn">Dismiss all</button>
+          </div>
+          <div id="proactive-list" class="alert-list"></div>
+        </div>
+
+        <div class="hero" id="hero">
+          <div class="watermark" aria-hidden="true">Cyrus</div>
+
+          <p class="eyebrow" id="hero-greeting">Good evening</p>
+          <h1 class="display">How can I help<br /><span class="grad">you today?</span></h1>
+
+          <div id="orb-wrap" class="orb idle" role="button" tabindex="0" aria-label="Talk to Cyrus">
+            <div class="orb-aura"></div>
+            <img class="orb-core" src="/assets/cyrus-orb.jpg" alt="" draggable="false" />
+            <canvas id="cyrus-orb"></canvas>
+            <div class="orb-ring"></div>
+          </div>
+
+          <div class="state-block">
+            <div class="state-line">
+              <span id="tone-chip" class="tone">Calm</span>
+              <span id="hero-state-title" class="state-title">Ready when you are</span>
+            </div>
+            <p id="orb-caption" class="caption">Say “Hey Cyrus” or tap the orb</p>
+          </div>
+
+          <div id="bento-quick" class="suggestions">
+            <button type="button" class="suggest" data-quick="Check my CPU, RAM, battery, temperature and volume">
+              <span class="suggest-icon tone-violet">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-6 5 12 2.5-6H21" /></svg>
+              </span>
+              <span class="suggest-title">System check</span>
+              <span class="suggest-sub">CPU, memory, battery and heat at a glance</span>
+              <svg class="suggest-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" /></svg>
+            </button>
+            <button type="button" class="suggest" data-quick="Analyze what is filling my disk and suggest safe caches to clean">
+              <span class="suggest-icon tone-magenta">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7.5" ry="2.8" /><path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8" /></svg>
+              </span>
+              <span class="suggest-title">Free up space</span>
+              <span class="suggest-sub">Find what is filling your disk, safely</span>
+              <svg class="suggest-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" /></svg>
+            </button>
+            <button type="button" class="suggest" data-quick="List my installed web browsers and show which one is default">
+              <span class="suggest-icon tone-cyan">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M3.5 12h17M12 3.5c2.4 2.4 3.5 5.2 3.5 8.5s-1.1 6.1-3.5 8.5c-2.4-2.4-3.5-5.2-3.5-8.5s1.1-6.1 3.5-8.5z" /></svg>
+              </span>
+              <span class="suggest-title">Default browser</span>
+              <span class="suggest-sub">Switch browsers without a single click</span>
+              <svg class="suggest-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" /></svg>
+            </button>
+            <button type="button" class="suggest" data-quick="Show my installed MCP servers, available presets, and what you remember about me">
+              <span class="suggest-icon tone-mint">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 4.5 7.8v8.4l7.5 4.3 7.5-4.3V7.8z" /><path d="M4.5 7.8 12 12l7.5-4.2M12 12v8.5" /></svg>
+              </span>
+              <span class="suggest-title">Tools and memory</span>
+              <span class="suggest-sub">MCP servers and what I remember about you</span>
+              <svg class="suggest-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" /></svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="chat-log" class="thread" aria-live="polite"></div>
+
+        <div class="composer-wrap">
+          <div class="composer">
+            <input id="chat-input" type="text" autocomplete="off" placeholder="Ask Cyrus anything…" />
+            <button id="btn-voice" type="button" class="composer-btn mic" title="Hands-free voice" aria-label="Talk">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></svg>
+            </button>
+            <button id="btn-send" type="button" class="composer-btn send" aria-label="Send">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
+            </button>
+          </div>
+          <p class="composer-hint">Cyrus can open apps, manage files and change settings on this laptop.</p>
+        </div>
+      </section>
+
+      <!-- Controls -->
+      <section id="tab-control" class="view view-page">
+        <div class="page-head">
+          <div>
+            <h2 class="page-title">Controls</h2>
+            <p class="page-sub">Sound, display, media and power for this laptop.</p>
+          </div>
+          <button id="btn-refresh-status" type="button" class="btn">Refresh</button>
+        </div>
+
+        <div class="stat-row">
+          <div class="stat"><span class="stat-label">Battery</span><span class="stat-val" id="m-batt">--</span></div>
+          <div class="stat"><span class="stat-label">CPU / RAM</span><span class="stat-val" id="m-cpu">--</span></div>
+          <div class="stat"><span class="stat-label">Volume</span><span class="stat-val" id="m-vol">--</span></div>
+          <div class="stat"><span class="stat-label">Now playing</span><span class="stat-val stat-ellipsis" id="m-media">--</span></div>
+        </div>
+
+        <div class="bento">
+          <div class="card">
+            <h3 class="card-title">Sound and display</h3>
+            <div class="slider-field">
+              <div class="slider-top"><span>Volume</span><strong id="vol-label">50%</strong></div>
+              <input id="vol-slider" type="range" min="0" max="150" value="50" />
+            </div>
+            <div class="slider-field">
+              <div class="slider-top"><span>Brightness</span><strong id="bright-label">70%</strong></div>
+              <input id="bright-slider" type="range" min="5" max="100" value="70" />
+            </div>
+            <button id="btn-mute" type="button" class="btn btn-block">Toggle mute</button>
+          </div>
+
+          <div class="card media-card">
+            <h3 class="card-title">Media</h3>
+            <div class="media-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+            <p class="media-title" id="media-title-big">Nothing playing</p>
+            <div class="media-controls">
+              <button id="btn-prev" type="button" class="icon-btn" aria-label="Previous">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 9 12l9 6zM6 6v12" /></svg>
+              </button>
+              <button id="btn-playpause" type="button" class="icon-btn icon-btn-lg primary" aria-label="Play or pause">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
+              </button>
+              <button id="btn-next" type="button" class="icon-btn" aria-label="Next">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 9 6-9 6zM18 6v12" /></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title">Power</h3>
+            <div class="btn-stack">
+              <button id="btn-notify" type="button" class="btn btn-block">Send a test notification</button>
+              <button id="btn-lock" type="button" class="btn btn-block btn-danger">Lock screen</button>
+              <button id="btn-suspend" type="button" class="btn btn-block btn-danger">Suspend</button>
+            </div>
+          </div>
+
+          <div class="card card-wide">
+            <div class="card-head">
+              <h3 class="card-title">Screen peek</h3>
+              <button id="btn-screen-peek" type="button" class="btn btn-primary">Capture screen</button>
+            </div>
+            <p id="screen-status" class="muted-note">Grab an encrypted snapshot of what is on the laptop screen right now.</p>
+            <img id="screen-img" class="screen-img" alt="Laptop screenshot" hidden />
+          </div>
+
+          <div class="card card-wide">
+            <div class="card-head">
+              <h3 class="card-title">DevOps · Ports &amp; Containers</h3>
+              <button id="btn-devops-refresh" type="button" class="btn">Refresh</button>
+            </div>
+            <p id="devops-status" class="muted-note">Listening ports, Docker containers, and SSH hosts (secrets auto-redacted).</p>
+            <div id="devops-ports" class="guardian-list"></div>
+            <div id="devops-docker" class="guardian-list" style="margin-top:10px"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Trackpad -->
+      <section id="tab-input" class="view view-page">
+        <div class="page-head">
+          <div>
+            <h2 class="page-title">Trackpad</h2>
+            <p class="page-sub">Drive the laptop pointer and keyboard from your phone.</p>
+          </div>
+        </div>
+        <div class="card">
+          <div id="trackpad" class="trackpad">
+            <span>Drag to move · Tap to click · Two fingers to scroll</span>
+          </div>
+          <div class="seg">
+            <button id="btn-lclick" type="button">Left</button>
+            <button id="btn-mclick" type="button">Middle</button>
+            <button id="btn-rclick" type="button">Right</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Keyboard</h3>
+          <div class="field-row">
+            <input id="kbd-input" type="text" placeholder="Type text to send to the laptop" />
+            <button id="btn-type" type="button" class="btn btn-primary">Type</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Terminal -->
+      <section id="tab-terminal" class="view view-page">
+        <div class="page-head">
+          <div>
+            <h2 class="page-title">Terminal</h2>
+            <p class="page-sub">Guarded shell. Destructive commands are blocked.</p>
+          </div>
+        </div>
+        <div class="card terminal-card">
+          <div class="term-bar"><span></span><span></span><span></span><em>cyrus@linux</em></div>
+          <pre id="term-out" class="term-out">Ready. Commands are end-to-end encrypted and guard-railed.</pre>
+          <div class="term-input">
+            <span class="term-prompt">$</span>
+            <input id="term-cmd" type="text" autocomplete="off" spellcheck="false" placeholder="uname -a && uptime" />
+            <button id="btn-term-run" type="button" class="btn btn-primary">Run</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Files -->
+      <section id="tab-files" class="view view-page">
+        <div class="page-head">
+          <div>
+            <h2 class="page-title">Files</h2>
+            <p class="page-sub">Browse your home folder and share the clipboard.</p>
+          </div>
+        </div>
+        <div class="bento bento-files">
+          <div class="card card-wide">
+            <div class="card-head">
+              <h3 class="card-title">Home <span class="path" id="files-cwd">~</span></h3>
+              <div class="btn-row">
+                <button id="btn-files-up" type="button" class="btn">Up</button>
+                <button id="btn-files-refresh" type="button" class="btn">Refresh</button>
+                <label class="btn btn-primary file-label">Upload<input id="file-upload" type="file" hidden /></label>
+              </div>
+            </div>
+            <div id="files-list" class="file-list"><p class="empty-note">Loading files…</p></div>
+          </div>
+          <div class="card">
+            <h3 class="card-title">Clipboard</h3>
+            <textarea id="clip-box" rows="5" placeholder="Shared clipboard text"></textarea>
+            <div class="btn-row">
+              <button id="btn-clip-pull" type="button" class="btn">Pull from laptop</button>
+              <button id="btn-clip-push" type="button" class="btn btn-primary">Push to laptop</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Settings -->
+      <section id="tab-settings" class="view view-page">
+        <div class="page-head">
+          <div>
+            <h2 class="page-title">Settings</h2>
+            <p class="page-sub">Identity, voice, budget and keys.</p>
+          </div>
+          <div class="btn-row">
+            <button id="btn-test-voice" type="button" class="btn">Test voice</button>
+            <button id="btn-save-cfg" type="button" class="btn btn-primary">Save changes</button>
+          </div>
+        </div>
+        <p id="cfg-status" class="save-note" role="status"></p>
+
+        <div class="bento">
+          <div class="card">
+            <h3 class="card-title">Identity</h3>
+            <div class="chip-row" id="name-presets">
+              <button type="button" class="chip" data-preset-name="Cyrus" data-preset-wake="hey cyrus">Cyrus</button>
+              <button type="button" class="chip" data-preset-name="Nova" data-preset-wake="hey nova">Nova</button>
+              <button type="button" class="chip" data-preset-name="Atlas" data-preset-wake="hey atlas">Atlas</button>
+              <button type="button" class="chip" data-preset-name="Orion" data-preset-wake="hey orion">Orion</button>
+              <button type="button" class="chip" data-preset-name="Aria" data-preset-wake="hey aria">Aria</button>
+            </div>
+            <div class="form-grid">
+              <label class="field"><span>Name</span><input id="cfg-name" type="text" placeholder="Cyrus" /></label>
+              <label class="field"><span>Wake phrase</span><input id="cfg-wake" type="text" placeholder="hey cyrus" /></label>
+              <label class="field field-full"><span>Brain</span>
+                <select id="cfg-provider">
+                  <option value="auto">Auto (Gemini if set, else Claude)</option>
+                  <option value="claude">Claude</option>
+                  <option value="gemini">Gemini</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title">Voice</h3>
+            <div class="form-grid">
+              <label class="field field-full"><span>Speaking voice engine</span>
+                <select id="cfg-tts-engine">
+                  <option value="auto">Auto (Chirp 3 HD, then free fallbacks)</option>
+                  <option value="google_cloud_tts">Google Chirp 3 HD</option>
+                  <option value="edge_tts">Free neural voice</option>
+                  <option value="gemini_tts">Gemini voice</option>
+                  <option value="spd_say">Offline basic voice</option>
+                </select>
+              </label>
+              <label class="field field-full"><span>Voice</span>
+                <select id="cfg-tts-voice">
+                  <option value="en-IN-Chirp3-HD-Charon">Charon · Indian male (HD)</option>
+                  <option value="en-IN-Chirp3-HD-Aoede">Aoede · Indian female (HD)</option>
+                  <option value="en-IN-Chirp3-HD-Puck">Puck · lively male (HD)</option>
+                  <option value="en-IN-Chirp3-HD-Kore">Kore · friendly female (HD)</option>
+                  <option value="en-US-Chirp3-HD-Charon">Charon · US male (HD)</option>
+                  <option value="en-US-Chirp3-HD-Aoede">Aoede · US female (HD)</option>
+                  <option value="en-US-AndrewMultilingualNeural">Andrew · warm male (free)</option>
+                  <option value="en-IN-PrabhatNeural">Prabhat · Indian male (free)</option>
+                  <option value="en-IN-NeerjaExpressiveNeural">Neerja · Indian female (free)</option>
+                  <option value="en-GB-RyanNeural">Ryan · British male (free)</option>
+                </select>
+              </label>
+              <label class="field field-full"><span>Listening engine</span>
+                <select id="cfg-stt-engine">
+                  <option value="cloud_chirp3_hybrid">Hybrid: free wake word, Chirp 3 for speech</option>
+                  <option value="cloud_chirp3_always">Chirp 3 always (behind voice detection)</option>
+                  <option value="whisper_local">Offline Whisper (free)</option>
+                  <option value="gemini_audio">Gemini audio</option>
+                </select>
+              </label>
+              <label class="field"><span>Language</span>
+                <select id="cfg-stt-lang">
+                  <option value="en-IN">English (India)</option>
+                  <option value="hi-IN">Hindi</option>
+                  <option value="en-US">English (US)</option>
+                  <option value="en-GB">English (UK)</option>
+                </select>
+              </label>
+              <label class="field"><span>Cloud region</span>
+                <select id="cfg-gcp-region">
+                  <option value="us">us</option>
+                  <option value="eu">eu</option>
+                </select>
+              </label>
+            </div>
+            <div class="slider-field">
+              <div class="slider-top"><span>Follow-up window</span><strong id="cfg-followup-val">60s</strong></div>
+              <input id="cfg-followup" type="range" min="0" max="180" value="60" />
+            </div>
+            <div class="slider-field">
+              <div class="slider-top"><span>Mic sensitivity (lower is more sensitive)</span><strong id="cfg-vad-val">1.55x</strong></div>
+              <input id="cfg-vad" type="range" min="1.2" max="3.0" step="0.05" value="1.55" />
+            </div>
+            <label class="switch-row">
+              <span>Speak replies aloud on the laptop</span>
+              <input id="cfg-speak" type="checkbox" class="switch" checked />
+            </label>
+            <label class="switch-row">
+              <span>Google Chirp 3 STT free tier only (60 min/mo → RTX GPU fallback)</span>
+              <input id="cfg-stt-free-only" type="checkbox" class="switch" checked />
+            </label>
+            <label class="switch-row">
+              <span>Allow Cyrus to see my screen (default on)</span>
+              <input id="cfg-screen-share" type="checkbox" class="switch" checked />
+            </label>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Owner voice lock (256-dim Neural GE2E)</h3>
+              <span id="vp-badge" class="badge">Not enrolled</span>
+            </div>
+            <p class="muted-note">100% local neural speaker verification. Record 2 to 3 short 4s samples of your voice so Cyrus ignores everyone else in the room.</p>
+            <label class="switch-row">
+              <span>Only respond to my voice</span>
+              <input id="cfg-vp-enabled" type="checkbox" class="switch" checked />
+            </label>
+            <div class="slider-field">
+              <div class="slider-top"><span>Match strictness</span><strong id="cfg-vp-thr-val">0.72</strong></div>
+              <input id="cfg-vp-thr" type="range" min="0.60" max="0.92" step="0.01" value="0.72" />
+            </div>
+            <div class="btn-row">
+              <button id="btn-vp-enroll" type="button" class="btn btn-primary">Record 4s sample</button>
+              <button id="btn-vp-clear" type="button" class="btn">Reset</button>
+            </div>
+            <p id="vp-status" class="save-note" role="status"></p>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title">Monthly budget</h3>
+            <div class="budget-big">
+              <span id="budget-spent" class="budget-num">$0.00</span>
+              <span class="budget-of">of <span id="budget-cap-text">$8.50</span> cap</span>
+            </div>
+            <div class="bar"><div id="budget-bar" class="bar-fill"></div></div>
+            <p id="budget-summary" class="muted-note">Loading spend…</p>
+            <div class="slider-field">
+              <div class="slider-top"><span>Hard monthly cutoff</span><strong id="cfg-budget-val">$8.50</strong></div>
+              <input id="cfg-budget" type="range" min="1" max="10" step="0.5" value="8.5" />
+            </div>
+            <div class="form-grid">
+              <label class="field field-full"><span>Google Cloud project</span><input id="cfg-gcp-project" type="text" placeholder="my-gcp-project" /></label>
+              <label class="field field-full"><span>Service account JSON</span><input id="cfg-gcp-sa-file" type="file" accept=".json,application/json" /></label>
+              <label class="field field-full"><span>Or paste it</span><textarea id="cfg-gcp-sa-json" rows="2" placeholder="Optional"></textarea></label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title">API keys</h3>
+            <div id="keys-badges" class="key-badges"></div>
+            <div class="form-grid">
+              <label class="field field-full"><span>Gemini API key</span><input id="cfg-gemini-key" type="password" placeholder="Leave blank to keep current" /></label>
+              <label class="field field-full"><span>Google Cloud API key</span><input id="cfg-gcloud-key" type="password" placeholder="Optional" /></label>
+              <label class="field field-full"><span>Anthropic API key</span><input id="cfg-anthropic-key" type="password" placeholder="Claude sign-in already active" /></label>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Local LLM orchestration</h3>
+              <span id="llm-badge" class="badge">Checking…</span>
+            </div>
+            <p class="muted-note">Claude &amp; Gemini stay the central brain; heavy or offline subtasks are delegated to your local Ollama / OpenAI-compatible server for $0.</p>
+            <label class="switch-row">
+              <span>Allow central brain to delegate locally</span>
+              <input id="cfg-llm-enabled" type="checkbox" class="switch" checked />
+            </label>
+            <div class="form-grid">
+              <label class="field field-full"><span>Local server URL</span><input id="cfg-llm-url" type="text" placeholder="http://127.0.0.1:11434" /></label>
+              <label class="field field-full"><span>Preferred local model</span><input id="cfg-llm-model" type="text" placeholder="Auto (e.g. dolphin-mistral:latest)" /></label>
+            </div>
+            <div class="btn-row">
+              <button id="btn-llm-test" type="button" class="btn btn-primary">Test Local LLM</button>
+            </div>
+            <p id="llm-status" class="save-note" role="status"></p>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Claude &amp; Gemini usage</h3>
+              <span id="usage-month-tag" class="muted-tag">This month</span>
+            </div>
+            <div class="budget-big">
+              <span id="usage-total-usd" class="budget-num">$0.00</span>
+              <span class="budget-of" id="usage-saved-note">estimated AI spend</span>
+            </div>
+            <div id="usage-grid" class="kv-grid"><p class="empty-note">No AI calls recorded yet.</p></div>
+          </div>
+
+          <div class="card card-wide">
+            <div class="card-head">
+              <h3 class="card-title">Memory, cache and tools</h3>
+              <button id="btn-harness-refresh" type="button" class="btn">Refresh</button>
+            </div>
+            <div id="harness-summary" class="kv-grid"><p class="empty-note">Loading…</p></div>
+          </div>
+
+          <div class="card card-wide">
+            <h3 class="card-title">Voice history</h3>
+            <div id="voice-history" class="history-list"><p class="empty-note">No voice turns yet.</p></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ───────────── Insights rail ───────────── -->
+    <aside class="insights">
+      <div class="card insight">
+        <div class="insight-head">
+          <h3 class="card-title">This laptop</h3>
+          <span id="host-name" class="muted-tag">pop-os</span>
+        </div>
+        <div class="rings">
+          <div class="ring" id="ring-cpu" style="--p:0">
+            <svg viewBox="0 0 64 64" aria-hidden="true"><circle class="ring-track" cx="32" cy="32" r="27" /><circle class="ring-val" cx="32" cy="32" r="27" stroke="url(#g-accent)" /></svg>
+            <span class="ring-num">--</span><span class="ring-label">CPU</span>
+          </div>
+          <div class="ring" id="ring-ram" style="--p:0">
+            <svg viewBox="0 0 64 64" aria-hidden="true"><circle class="ring-track" cx="32" cy="32" r="27" /><circle class="ring-val" cx="32" cy="32" r="27" stroke="url(#g-cyan)" /></svg>
+            <span class="ring-num">--</span><span class="ring-label">Memory</span>
+          </div>
+          <div class="ring" id="ring-disk" style="--p:0">
+            <svg viewBox="0 0 64 64" aria-hidden="true"><circle class="ring-track" cx="32" cy="32" r="27" /><circle class="ring-val" cx="32" cy="32" r="27" stroke="url(#g-mint)" /></svg>
+            <span class="ring-num">--</span><span class="ring-label">Disk</span>
+          </div>
+        </div>
+        <div class="batt-row">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="7" width="17" height="10" rx="2.5" /><path d="M21.5 10.5v3" /></svg>
+          <span id="batt-text">Battery</span>
+          <div class="bar bar-sm"><div id="batt-bar" class="bar-fill"></div></div>
+        </div>
+      </div>
+
+      <div class="card insight">
+        <h3 class="card-title">Now playing</h3>
+        <div class="np">
+          <div class="np-art" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div class="np-text">
+            <p id="np-title" class="np-title">Nothing playing</p>
+            <p id="np-status" class="np-status">Idle</p>
+          </div>
+        </div>
+        <div class="np-controls">
+          <button type="button" class="icon-btn icon-btn-sm" data-media="previous" aria-label="Previous"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 9 12l9 6zM6 6v12" /></svg></button>
+          <button type="button" class="icon-btn icon-btn-sm primary" data-media="play-pause" aria-label="Play or pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg></button>
+          <button type="button" class="icon-btn icon-btn-sm" data-media="next" aria-label="Next"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 9 6-9 6zM18 6v12" /></svg></button>
+          <input id="np-volume" class="np-vol" type="range" min="0" max="150" value="50" aria-label="Volume" />
+        </div>
+      </div>
+
+      <div class="card insight" id="perm-card" hidden>
+        <div class="insight-head">
+          <h3 class="card-title">Permissions requested</h3>
+          <span id="perm-tag" class="muted-tag warn">Action ready</span>
+        </div>
+        <div id="perm-list" class="guardian-list"></div>
+      </div>
+
+      <div class="card insight">
+        <div class="insight-head">
+          <h3 class="card-title">Guardian</h3>
+          <span id="guardian-tag" class="muted-tag ok">All clear</span>
+        </div>
+        <div id="guardian-list" class="guardian-list">
+          <p class="empty-note">Watching disk, memory, heat, battery and security.</p>
+        </div>
+      </div>
+
+      <div class="card insight">
+        <div class="insight-head">
+          <h3 class="card-title">Voice budget</h3>
+          <span id="budget-mini-tag" class="muted-tag">This month</span>
+        </div>
+        <div class="budget-mini">
+          <span id="budget-mini-spent" class="budget-mini-num">$0.00</span>
+          <span id="budget-mini-cap" class="budget-of">of $8.50</span>
+        </div>
+        <div class="bar bar-sm"><div id="budget-mini-bar" class="bar-fill"></div></div>
+        <p id="budget-mini-note" class="muted-note">Chirp 3 HD voice · 1M characters free</p>
+      </div>
+
+      <div class="card insight">
+        <h3 class="card-title">Brain</h3>
+        <div class="brain-grid">
+          <div><span id="brain-mem" class="brain-num">--</span><span class="brain-label">Memories</span></div>
+          <div><span id="brain-cache" class="brain-num">--</span><span class="brain-label">Cache hits</span></div>
+          <div><span id="brain-runs" class="brain-num">--</span><span class="brain-label">Tasks run</span></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Mobile dock -->
+  <nav class="dock" aria-label="Primary">
+    <button type="button" class="active" data-tab="assistant" aria-label="Assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M8.5 12.5c1 1.6 2.2 2.2 3.5 2.2s2.5-.6 3.5-2.2" /></svg></button>
+    <button type="button" data-tab="control" aria-label="Controls"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg></button>
+    <button type="button" data-tab="input" aria-label="Trackpad"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3.5" /><path d="M3.5 14.5h17M12 14.5v5" /></svg></button>
+    <button type="button" data-tab="files" aria-label="Files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" /></svg></button>
+    <button type="button" data-tab="settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6" /></svg></button>
+  </nav>
+
+  <dialog id="pair-dialog" class="sheet">
+    <h2 class="sheet-title">Pair your Pixel</h2>
+    <p class="muted-note">Run <code>gemini-laptop pair --tls</code> on the laptop, then paste the one-time pairing code here.</p>
+    <textarea id="pair-json" rows="4" placeholder='{"v":1,"laptop_id":"…","token":"…"}'></textarea>
+    <p id="pair-status" class="save-note warn"></p>
+    <div class="btn-row btn-row-end">
+      <button id="btn-pair-cancel" type="button" class="btn">Close</button>
+      <button id="btn-pair-submit" type="button" class="btn btn-primary">Verify and pair</button>
+    </div>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

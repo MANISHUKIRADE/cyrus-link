@@ -1,0 +1,10 @@
+{
+  "name": "Cyrus Link",
+  "short_name": "Cyrus Link",
+  "description": "End-to-end encrypted personal AI companion & remote control for Linux and Pixel",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#06040d",
+  "theme_color": "#06040d",
+  "orientation": "portrait"
+}
