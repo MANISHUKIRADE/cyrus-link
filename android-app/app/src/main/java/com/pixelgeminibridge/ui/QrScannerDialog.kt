@@ -24,6 +24,22 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
 
+@Composable
+fun QrScannerDialog(
+    onQrScanned: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Scan Pairing QR Code") },
+        text = { QrScannerBox(onQrDetected = onQrScanned) },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
 @OptIn(ExperimentalGetImage::class)
 @Composable
 fun QrScannerBox(

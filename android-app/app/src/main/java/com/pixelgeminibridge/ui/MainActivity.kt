@@ -815,7 +815,7 @@ private fun TerminalTab(state: BridgeUiState, vm: BridgeViewModel) {
             )
             Button(onClick = {
                 if (cmd.isNotBlank()) {
-                    vm.execTerminal(cmd)
+                    vm.runTerminal(cmd)
                     cmd = ""
                 }
             }) { Text("Run") }
