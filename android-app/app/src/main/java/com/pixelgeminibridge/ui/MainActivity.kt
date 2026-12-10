@@ -22,9 +22,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -752,19 +752,60 @@ private fun InputTab(vm: BridgeViewModel) {
                 .clip(RoundedCornerShape(24.dp))
                 .background(MidnightCard)
                 .border(1.dp, MidnightHairline, RoundedCornerShape(24.dp))
-                .pointerInput(Unit) { detectTapGestures(onTap = { vm.mouseClick("left") }) }
                 .pointerInput(Unit) {
-                    detectDragGestures { _, drag -> vm.mouseMove((drag.x * 1.6f).roundToInt(), (drag.y * 1.6f).roundToInt()) }
-                }
-                .pointerInput(Unit) {
-                    detectTransformGestures { _, pan, _, _ ->
-                        val dy = (pan.y / 25f).roundToInt()
-                        if (dy != 0) vm.mouseScroll(dy)
+                    awaitEachGesture {
+                        val firstDown = awaitFirstDown(requireUnconsumed = false)
+                        firstDown.consume()
+                        var totalMoved = 0f
+                        var maxPointers = 1
+                        var scrollAccum = 0f
+                        var moveXAccum = 0f
+                        var moveYAccum = 0f
+                        var lastSendMs = 0L
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val active = event.changes.filter { it.pressed }
+                            if (active.isEmpty()) break
+                            if (active.size > maxPointers) maxPointers = active.size
+
+                            if (active.size == 1 && maxPointers == 1) {
+                                val change = active[0]
+                                val delta = change.positionChange()
+                                change.consume()
+                                totalMoved += kotlin.math.hypot(delta.x, delta.y)
+                                moveXAccum += delta.x * 1.8f
+                                moveYAccum += delta.y * 1.8f
+                                val now = android.os.SystemClock.uptimeMillis()
+                                val dx = moveXAccum.roundToInt()
+                                val dy = moveYAccum.roundToInt()
+                                if ((dx != 0 || dy != 0) && now - lastSendMs >= 16L) {
+                                    vm.mouseMove(dx, dy)
+                                    moveXAccum -= dx
+                                    moveYAccum -= dy
+                                    lastSendMs = now
+                                }
+                            } else if (active.size >= 2) {
+                                val avgDy = active.map { it.positionChange().y }.average().toFloat()
+                                active.forEach { it.consume() }
+                                totalMoved += kotlin.math.abs(avgDy)
+                                scrollAccum += avgDy
+                                val step = (scrollAccum / 36f).roundToInt()
+                                if (step != 0) {
+                                    vm.mouseScroll(step)
+                                    scrollAccum -= step * 36f
+                                }
+                            }
+                        }
+
+                        if (totalMoved < 14f) {
+                            vm.mouseClick(if (maxPointers >= 2) "right" else "left")
+                        }
                     }
                 },
             contentAlignment = Alignment.Center
         ) {
-            Text("Drag to move · Tap to click · Pinch/scroll", color = MidnightMuted, fontSize = 13.sp)
+            Text("1-finger move/tap · 2-finger scroll/right-click", color = MidnightMuted, fontSize = 13.sp)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { vm.mouseClick("left") }, Modifier.weight(1f)) { Text("Left") }
