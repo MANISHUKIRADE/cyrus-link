@@ -16,7 +16,9 @@ from __future__ import annotations
 import json
 import math
 import os
+import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -67,12 +69,30 @@ def publish_hud_state(
         pass
 
 
+def _read_local_token() -> str:
+    """Read the daemon's per-boot localhost auth token (chmod 600)."""
+    candidates = [
+        Path.home() / ".config" / "pixel-gemini-bridge" / "local_token",
+    ]
+    for p in candidates:
+        try:
+            if p.is_file():
+                return p.read_text(encoding="utf-8").strip()
+        except OSError:
+            pass
+    return ""
+
+
 def _local_post(path: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
     """POST to the daemon's localhost-only API (bypasses any desktop HTTP proxy)."""
+    headers = {"Content-Type": "application/json", "X-Cyrus-Local": "1"}
+    tok = _read_local_token()
+    if tok:
+        headers["X-Cyrus-Token"] = tok
     req = urllib.request.Request(
         f"{LOCAL_API}{path}",
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "X-Cyrus-Local": "1"},
+        headers=headers,
         method="POST",
     )
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -267,10 +287,23 @@ def run_hud_overlay(demo: bool = False) -> None:
 
     orb_img_path = Path(__file__).resolve().parents[2] / "web-pwa" / "assets" / "cyrus-orb.jpg"
 
+    # On login/boot, Wayland display may take 1-4s to become ready; wait cleanly instead of crashing.
+    screen = Gdk.Screen.get_default()
+    if screen is None:
+        for _ in range(24):
+            time.sleep(0.5)
+            Gtk.init_check([])
+            screen = Gdk.Screen.get_default()
+            if screen is not None:
+                break
+    if screen is None:
+        print("Cyrus HUD: graphical display not available yet; exiting for systemd retry.", flush=True)
+        sys.exit(1)
+
     css_provider = Gtk.CssProvider()
     css_provider.load_from_data(_build_css())
     Gtk.StyleContext.add_provider_for_screen(
-        Gdk.Screen.get_default(), css_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        screen, css_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
     )
 
     CARD_W = 400
@@ -517,8 +550,18 @@ def run_hud_overlay(demo: bool = False) -> None:
             threading.Thread(target=_worker, daemon=True).start()
 
         def _on_open_app(self, _btn) -> None:
+            url = f"{LOCAL_API}/"
+            flatpak_chrome = Path.home() / ".local/share/flatpak/exports/bin/com.google.Chrome"
+            if flatpak_chrome.is_file():
+                cmd = [str(flatpak_chrome), url]
+            elif shutil.which("google-chrome"):
+                cmd = ["google-chrome", url]
+            elif shutil.which("flatpak"):
+                cmd = ["flatpak", "run", "com.google.Chrome", url]
+            else:
+                cmd = ["xdg-open", url]
             subprocess.Popen(
-                ["xdg-open", f"{LOCAL_API}/"],
+                cmd,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
             )
 

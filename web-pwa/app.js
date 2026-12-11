@@ -10,7 +10,7 @@ import {
 
 const STORAGE_ID = "pgb_identity_v1";
 const STORAGE_LAPTOP = "pgb_laptop_v1";
-const USER_NAME = "Sirus";
+let USER_NAME = "Friend";
 
 const state = {
   identity: null,
@@ -26,6 +26,7 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 const IS_LOCALHOST = ["127.0.0.1", "localhost", "::1", "[::1]"].includes(location.hostname);
+const LOCAL_TOKEN = document.querySelector('meta[name="cyrus-local-token"]')?.content || "";
 
 /* ==========================================================================
    Transport: E2EE (Pixel) or localhost API (laptop browser)
@@ -36,14 +37,20 @@ function setStatus(level, text) {
   $("status-text").textContent = text;
 }
 
+function localHeaders(extra = {}) {
+  const h = { "X-Cyrus-Local": "1", ...extra };
+  if (LOCAL_TOKEN) h["X-Cyrus-Token"] = LOCAL_TOKEN;
+  return h;
+}
+
 async function localApi(path, body = null) {
   const opts = body
     ? {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Cyrus-Local": "1" },
+        headers: localHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(body),
       }
-    : { method: "GET", headers: { "X-Cyrus-Local": "1" } };
+    : { method: "GET", headers: localHeaders() };
   const r = await fetch(path, opts);
   return r.json();
 }
@@ -656,6 +663,11 @@ async function loadSettingsUI() {
     if (!data || !data.ok) return;
     const c = data.config || {};
     const name = c.assistant_name || "Cyrus";
+    if (c.owner_name && c.owner_name.trim()) {
+      USER_NAME = c.owner_name.trim();
+      setGreeting();
+    }
+    if ($("cfg-owner-name")) $("cfg-owner-name").value = c.owner_name || "";
     $("brand-name").textContent = name;
     document.querySelectorAll(".mobile-brand .brand-word").forEach((n) => (n.textContent = name));
     document.querySelector(".watermark").textContent = name;
@@ -1062,7 +1074,70 @@ async function downloadFile(path, name) {
 function wireUI() {
   document.querySelectorAll("[data-tab]").forEach((btn) => (btn.onclick = () => switchTab(btn.dataset.tab)));
 
-  $("btn-pair-open").onclick = () => $("pair-dialog").showModal();
+  let pairCountdownTimer = null;
+  async function loadLocalPairingQr() {
+    if (pairCountdownTimer) { clearInterval(pairCountdownTimer); pairCountdownTimer = null; }
+    const qrBox = $("pair-qr-box");
+    const qrMeta = $("pair-qr-meta");
+    const qrJson = $("pair-qr-json");
+    qrBox.innerHTML = `<span style="color:#444;font-size:13px;">Generating QR…</span>`;
+    qrMeta.textContent = "";
+    try {
+      const data = await localApi("/api/local/pair", {});
+      if (!data.ok) throw new Error(data.error || "Failed to create pairing token");
+      if (data.qr_svg) {
+        const img = document.createElement("img");
+        img.alt = "Cyrus Link Pairing QR Code";
+        img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data.qr_svg);
+        qrBox.replaceChildren(img);
+      } else {
+        qrBox.innerHTML = `<span style="color:#444;font-size:12px;">Install qrcode for SVG; copy JSON below</span>`;
+      }
+      qrJson.value = data.payload_json || "";
+      let remaining = Number(data.expires_in || 180);
+      const url = data.payload?.local_url || "";
+      const tick = () => {
+        if (remaining <= 0) {
+          qrMeta.textContent = "QR expired — click New QR to generate another.";
+          if (pairCountdownTimer) { clearInterval(pairCountdownTimer); pairCountdownTimer = null; }
+          return;
+        }
+        qrMeta.textContent = `${url} · expires in ${remaining}s`;
+        remaining -= 1;
+      };
+      tick();
+      pairCountdownTimer = setInterval(tick, 1000);
+    } catch (e) {
+      qrBox.innerHTML = `<span style="color:#b91c1c;font-size:12px;">${e.message}</span>`;
+    }
+  }
+
+  $("btn-pair-open").onclick = () => {
+    const qrView = $("pair-qr-view");
+    const remoteView = $("pair-remote-view");
+    if (IS_LOCALHOST && qrView && remoteView) {
+      qrView.hidden = false;
+      remoteView.hidden = true;
+      $("pair-dialog").showModal();
+      loadLocalPairingQr();
+    } else {
+      if (qrView) qrView.hidden = true;
+      if (remoteView) remoteView.hidden = false;
+      $("pair-dialog").showModal();
+    }
+  };
+  $("btn-pair-refresh").onclick = () => loadLocalPairingQr();
+  $("btn-pair-copy").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText($("pair-qr-json").value);
+      $("btn-pair-copy").textContent = "Copied ✓";
+      setTimeout(() => ($("btn-pair-copy").textContent = "Copy JSON"), 1600);
+    } catch {}
+  };
+  $("btn-pair-qr-close").onclick = () => {
+    if (pairCountdownTimer) { clearInterval(pairCountdownTimer); pairCountdownTimer = null; }
+    $("pair-dialog").close();
+  };
   $("btn-pair-cancel").onclick = () => $("pair-dialog").close();
   $("btn-pair-submit").onclick = async () => {
     try { await performPairing($("pair-json").value); }
@@ -1354,6 +1429,7 @@ function wireUI() {
   };
   $("btn-save-cfg").onclick = async () => {
     const payload = {
+      owner_name: $("cfg-owner-name") ? $("cfg-owner-name").value.trim() : "",
       assistant_name: $("cfg-name").value.trim() || "Cyrus",
       wake_word: $("cfg-wake").value.trim() || "hey cyrus",
       ai_provider: $("cfg-provider").value,

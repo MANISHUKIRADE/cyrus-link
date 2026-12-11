@@ -276,9 +276,13 @@ class BridgeViewModel(app: Application) : AndroidViewModel(app) {
     fun notifyLaptop(title: String, body: String) =
         runCmd("system.notify", JSONObject().put("title", title).put("body", body))
 
-    fun mouseMove(dx: Int, dy: Int) = runCmd("input.mouse_move", JSONObject().put("dx", dx).put("dy", dy))
+    fun mouseMove(dx: Int, dy: Int) {
+        client.sendEvent("input.mouse_move", JSONObject().put("dx", dx).put("dy", dy))
+    }
     fun mouseClick(button: String) = runCmd("input.mouse_click", JSONObject().put("button", button))
-    fun mouseScroll(dy: Int) = runCmd("input.mouse_scroll", JSONObject().put("dy", dy))
+    fun mouseScroll(dy: Int) {
+        client.sendEvent("input.mouse_scroll", JSONObject().put("dy", dy))
+    }
     fun typeText(text: String) = runCmd("input.type_text", JSONObject().put("text", text))
 
     fun captureScreenshot() {

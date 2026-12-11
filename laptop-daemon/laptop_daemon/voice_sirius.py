@@ -190,11 +190,18 @@ if _FasterWhisperModel is not None:
     except Exception:
         use_gpu = False
     if use_gpu:
-        backend = "faster_whisper_cuda_fp16"
-        model = _FasterWhisperModel(model_name, device="cuda", compute_type="float16")
+        ctype = "int8_float16" if "large" in model_name else "float16"
+        backend = f"faster_whisper_cuda_{ctype}"
+        try:
+            model = _FasterWhisperModel(model_name, device="cuda", compute_type=ctype, local_files_only=True)
+        except Exception:
+            model = _FasterWhisperModel(model_name, device="cuda", compute_type=ctype)
     else:
         backend = "faster_whisper_cpu_int8"
-        model = _FasterWhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=4)
+        try:
+            model = _FasterWhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=4, local_files_only=True)
+        except Exception:
+            model = _FasterWhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=4)
 else:
     backend = "openai_whisper"
     model = whisper.load_model(model_name)
@@ -376,8 +383,25 @@ def _clean_for_speech(text: str) -> str:
     clean = re.sub(r"[`*_#|~]", " ", clean)
     clean = re.sub(r"https?://\S+", "the link", clean)
     clean = re.sub(r"\s*—\s*", ", ", clean)
-    clean = re.sub(r"\s+", " ", clean).strip()
-    return clean[:550]
+    # Turn line breaks into sentence pauses so Chirp 3 HD never rejects multi-line lists as "sentence too long"!
+    clean = re.sub(r"(?<![.!?।:])\s*\n+\s*", ". ", clean)
+    clean = re.sub(r"\s*\n+\s*", " ", clean)
+    clean = re.sub(r"\s+", " ", clean).strip()[:500]
+    # Safety: ensure no single sentence exceeds ~200 chars (Chirp 3 HD strict sentence-length limit)
+    out_parts: list[str] = []
+    for sent in re.split(r"(?<=[.!?।])\s+", clean):
+        s = sent.strip()
+        while len(s) > 200:
+            cut = s.rfind(", ", 80, 200)
+            if cut == -1:
+                cut = s.rfind(" ", 80, 200)
+            if cut == -1:
+                cut = 200
+            out_parts.append(s[:cut].rstrip(" ,:") + ".")
+            s = s[cut:].lstrip(" ,:")
+        if s:
+            out_parts.append(s)
+    return " ".join(out_parts)
 
 
 def _play_raw_pcm(pcm_bytes: bytes, sample_rate: int = 24000) -> bool:
@@ -1039,8 +1063,84 @@ def _calibrate_ac_noise_floor(stream) -> float:
     return vals[len(vals) // 2]
 
 
+class DaemonAgentProxy:
+    """Thin client that routes voice turns to the running BridgeDaemon (single brain, no split-brain).
+
+    Falls back lazily to an in-process GeminiLaptopAgent only when `serve` is not running.
+    """
+
+    def __init__(
+        self,
+        config_dir: Path,
+        local_url: str = "http://127.0.0.1:8764",
+        fallback_factory: Any = None,
+        default_provider: str = "claude",
+        model: str = "",
+        claude_model: str = "",
+    ) -> None:
+        self.config_dir = config_dir
+        self.local_url = local_url.rstrip("/")
+        self._fallback_factory = fallback_factory
+        self._fallback_agent: Any = None
+        self.api_key = os.environ.get("GEMINI_API_KEY", "")
+        self.claude_api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+        self.model = model
+        self.claude_model = claude_model
+        self.default_provider = default_provider or "claude"
+
+    def _read_token(self) -> str:
+        tok_path = self.config_dir / "local_token"
+        try:
+            if tok_path.is_file():
+                return tok_path.read_text(encoding="utf-8").strip()
+        except OSError:
+            pass
+        return ""
+
+    def _get_fallback(self) -> Any:
+        if self._fallback_agent is None and self._fallback_factory is not None:
+            self._fallback_agent = self._fallback_factory()
+        return self._fallback_agent
+
+    def resolve_provider(self, requested: str | None = None) -> str:
+        p = (requested or self.default_provider or "claude").strip().lower()
+        return "claude" if p == "auto" else p
+
+    def ask(
+        self,
+        prompt: str,
+        session_key: str = "voice-sirius",
+        provider: str | None = None,
+    ) -> dict[str, Any]:
+        payload = {
+            "prompt": prompt,
+            "session_key": session_key,
+            "provider": provider or self.default_provider,
+        }
+        headers = {"Content-Type": "application/json", "X-Cyrus-Local": "1"}
+        tok = self._read_token()
+        if tok:
+            headers["X-Cyrus-Token"] = tok
+        req = urllib.request.Request(
+            f"{self.local_url}/api/local/ask",
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(req, timeout=120) as resp:
+                return json.loads(resp.read().decode("utf-8") or "{}")
+        except Exception as exc:
+            fb = self._get_fallback()
+            if fb is not None:
+                print(f"[Daemon unreachable ({exc}); using in-process fallback agent]", flush=True)
+                return fb.ask(prompt, session_key=session_key, provider=provider)
+            return {"ok": False, "reply": f"Could not reach Cyrus daemon: {exc}", "tool_actions": []}
+
+
 def run_voice_loop(
-    agent: GeminiLaptopAgent,
+    agent: Any,
     system_ctrl: SystemController,
     config_store: AssistantConfigStore | None = None,
     wake_word: str | None = None,
@@ -1123,13 +1223,9 @@ def run_voice_loop(
                 emb = extract_voiceprint_from_pcm(pcm, py_bin, SAMPLE_RATE) if py_bin else None
                 return text, "gemini_audio", {"embedding": emb}
 
-        # Clean vocabulary-only prompt (no conversational questions so Whisper never hallucinates them!)
+        # Keep prompt ultra-short (wake phrase only) so Whisper NEVER echoes a list of commands on silence!
         wake_title = (cur_cfg.get("wake_word") or active_wake).title()
-        aname = cur_cfg.get("assistant_name") or "Cyrus"
-        hint = (
-            f"{wake_title}. {aname}, Chrome, Teams, Spotify, Docker, CPU, RAM, battery, volume, "
-            "kholo, band karo, batao, chalao, kya chal raha hai."
-        )
+        hint = f"{wake_title}."
         if not stt:
             return "", "whisper_local", {}
         detail = stt.transcribe_pcm_detailed(pcm, initial_prompt=hint, want_embedding=True)
@@ -1190,19 +1286,31 @@ def run_voice_loop(
                 stt.stop()
         return
 
-    # Show subtle ready HUD card + speak ready cue BEFORE opening mic so speaker audio doesn't skew VAD!
+    # Show warm time-of-day HUD card + spoken greeting with owner's name BEFORE opening mic!
+    import datetime as _dt
+    _hr = _dt.datetime.now().hour
+    _owner = (cfg.get("owner_name") or "").strip()
+    _who = f", {_owner}" if _owner else ""
+    if 5 <= _hr < 12:
+        _boot_greet = f"Good morning{_who}!"
+    elif 12 <= _hr < 17:
+        _boot_greet = f"Good afternoon{_who}!"
+    elif 17 <= _hr < 22:
+        _boot_greet = f"Good evening{_who}!"
+    else:
+        _boot_greet = f"Hey{_who}, up late?"
     publish_hud_state(
         "wake",
         assistant_name=cfg["assistant_name"],
-        subtitle=f"Ready — say '{active_wake.title()}' anytime",
-        reply_text=f"I'm ready whenever you need me. Just say {active_wake.title()}.",
+        subtitle=f"{_boot_greet} Say '{active_wake.title()}' anytime",
+        reply_text=f"{_boot_greet} I'm here whenever you need me.",
         mood="warm",
         audio_level=0.45,
-        ttl_seconds=4.5,
+        ttl_seconds=5.5,
     )
-    _speak(f"{cfg['assistant_name']} is ready", cfg)
+    _speak(f"{_boot_greet} I'm here whenever you need me.", cfg)
     time.sleep(0.35)
-    system_ctrl.notify(f"{cfg['assistant_name']} Voice Active", f"Say '{active_wake.title()}' anytime.")
+    system_ctrl.notify(f"{cfg['assistant_name']}", f"{_boot_greet} Say '{active_wake.title()}' anytime.")
 
     rec_proc = _open_pcm_stream(mic_device)
     assert rec_proc.stdout is not None
@@ -1316,7 +1424,7 @@ def run_voice_loop(
                     compression_ratio=float(meta.get("compression_ratio", 1.0)),
                 )
                 # Never block when the user repeats the wake phrase ("Hey Cyrus, hey Cyrus")
-                if is_hall and reason == "repeated_clause" and extract_wake_command(
+                if is_hall and (reason == "repeated_clause" or reason.startswith("repetitive_ratio")) and extract_wake_command(
                     transcript, cur_cfg.get("wake_word") or active_wake
                 )[0]:
                     is_hall = False
@@ -1324,14 +1432,19 @@ def run_voice_loop(
                     print(f"[Filtered hallucination ({reason})] {transcript[:90]}", flush=True)
                     continue
 
+            cur_wake = cur_cfg.get("wake_word") or active_wake
+            has_wake_phrase = extract_wake_command(transcript, cur_wake)[0]
             # 2. Owner Voice Recognition: verify speaker voiceprint & ignore other voices!
+            # Short 2-word wake phrases ("Hey Cyrus", ~0.8s) naturally score ~0.06-0.08 lower than full sentences,
+            # so use a slightly gentler threshold when the wake phrase is explicitly spoken, and strict vp_thr otherwise.
             vp_enrolled = vp_store.status()["enrolled"]
             if cur_cfg.get("voiceprint_enabled", True) and vp_enrolled:
-                vp_thr = float(cur_cfg.get("voiceprint_threshold", 0.84))
-                ok_speaker, sim = vp_store.verify(meta.get("embedding"), threshold=vp_thr)
+                vp_thr = float(cur_cfg.get("voiceprint_threshold", 0.74))
+                eff_thr = max(0.68, round(vp_thr - 0.06, 2)) if (has_wake_phrase or in_followup) else vp_thr
+                ok_speaker, sim = vp_store.verify(meta.get("embedding"), threshold=eff_thr)
                 if not ok_speaker:
                     print(
-                        f"[Other voice ignored: sim={sim:.2f} < {vp_thr:.2f}] {transcript[:80]}",
+                        f"[Other voice ignored: sim={sim:.2f} < {eff_thr:.2f}] {transcript[:80]}",
                         flush=True,
                     )
                     continue
@@ -1339,7 +1452,6 @@ def run_voice_loop(
             else:
                 print(f"[STT:{used_stt}] {transcript}", flush=True)
 
-            cur_wake = cur_cfg.get("wake_word") or active_wake
             cur_name = cur_cfg.get("assistant_name") or "Cyrus"
             cur_prov = provider or cur_cfg.get("ai_provider") or "auto"
             followup_sec = int(cur_cfg.get("followup_seconds", 20))
@@ -1364,20 +1476,24 @@ def run_voice_loop(
                     _, refined_cmd = extract_wake_command(cloud_txt, cur_wake)
                     cmd = refined_cmd or cloud_txt
 
+            # Catch stop/dismiss phrases even when the user says Cyrus's name ("Stop listening now Cyrus", "Bye Cyrus")
+            if (in_followup or triggered) and (
+                is_stop_phrase(transcript) or (cmd and is_stop_phrase(cmd))
+            ):
+                conversation_until = 0.0
+                consecutive_followups = 0
+                print("[Conversation ended by user]", flush=True)
+                publish_hud_state("idle", assistant_name=cur_name)
+                rec_proc.terminate()
+                rec_proc.wait(timeout=2.0)
+                _speak("Got it, I'll be here whenever you need me.", cur_cfg)
+                time.sleep(0.25)
+                rec_proc = _open_pcm_stream(mic_device)
+                assert rec_proc.stdout is not None
+                pre_roll.clear()
+                continue
+
             if not triggered and in_followup:
-                if is_stop_phrase(transcript):
-                    conversation_until = 0.0
-                    consecutive_followups = 0
-                    print("[Conversation ended by user]", flush=True)
-                    publish_hud_state("idle", assistant_name=cur_name)
-                    rec_proc.terminate()
-                    rec_proc.wait(timeout=2.0)
-                    _speak("Got it, I'll be here whenever you need me.", cur_cfg)
-                    time.sleep(0.25)
-                    rec_proc = _open_pcm_stream(mic_device)
-                    assert rec_proc.stdout is not None
-                    pre_roll.clear()
-                    continue
                 consecutive_followups += 1
                 triggered = True
                 cmd = transcript.strip()

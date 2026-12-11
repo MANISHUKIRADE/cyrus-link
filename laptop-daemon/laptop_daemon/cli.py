@@ -28,7 +28,7 @@ from .memory_harness import CyrusBrainStore
 from .proactive import ProactiveGuardian
 from .server import BridgeDaemon
 from .tls import generate_local_tls_cert, load_env_file, load_or_create_ssl_context
-from .voice_sirius import run_voice_loop
+from .voice_sirius import DaemonAgentProxy, run_voice_loop
 
 DEFAULT_CONFIG_DIR = Path.home() / ".config" / "pixel-gemini-bridge"
 DEFAULT_WEB_PWA_DIR = Path(__file__).resolve().parents[2] / "web-pwa"
@@ -223,19 +223,29 @@ def _cmd_listen(args: argparse.Namespace) -> None:
     sys_ctrl = SystemController()
     store = AssistantConfigStore(cfg)
     saved = store.load()
-    guardian = ProactiveGuardian(cfg, sys_ctrl, notify_desktop=True)
-    agent = GeminiLaptopAgent(
-        system_ctrl=sys_ctrl,
-        input_ctrl=InputController(),
-        file_ctrl=ClipboardFileController(),
-        term_ctrl=TerminalController(),
-        model=args.model or saved.get("gemini_model"),
-        claude_model=args.claude_model or saved.get("claude_model"),
-        default_provider=args.provider or saved.get("ai_provider"),
-        proactive_guardian=guardian,
-        config_store=store,
-        brain_store=CyrusBrainStore(cfg),
-        mcp_bridge=McpBridge(cfg),
+
+    def _fallback_agent() -> GeminiLaptopAgent:
+        guardian = ProactiveGuardian(cfg, sys_ctrl, notify_desktop=True)
+        return GeminiLaptopAgent(
+            system_ctrl=sys_ctrl,
+            input_ctrl=InputController(),
+            file_ctrl=ClipboardFileController(),
+            term_ctrl=TerminalController(),
+            model=args.model or saved.get("gemini_model"),
+            claude_model=args.claude_model or saved.get("claude_model"),
+            default_provider=args.provider or saved.get("ai_provider"),
+            proactive_guardian=guardian,
+            config_store=store,
+            brain_store=CyrusBrainStore(cfg),
+            mcp_bridge=McpBridge(cfg),
+        )
+
+    agent = DaemonAgentProxy(
+        config_dir=cfg,
+        fallback_factory=_fallback_agent,
+        default_provider=args.provider or saved.get("ai_provider") or "claude",
+        model=args.model or saved.get("gemini_model") or "",
+        claude_model=args.claude_model or saved.get("claude_model") or "",
     )
     run_voice_loop(
         agent=agent,

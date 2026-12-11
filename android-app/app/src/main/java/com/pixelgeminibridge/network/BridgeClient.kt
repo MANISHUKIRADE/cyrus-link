@@ -14,7 +14,9 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.security.SecureRandom
+import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -39,16 +41,26 @@ class BridgeClient(
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
-    // Local LAN client accepts the laptop's self-signed TLS cert; identity & encryption
-    // are strictly authenticated by PGB-E2EE-v1 Ed25519 pinning + X25519 + AES-256-GCM.
-    private val httpLocal: OkHttpClient = run {
+    // Local LAN client verifies the pinned SHA-256 fingerprint of the laptop's self-signed TLS cert
+    // (when present in the pairing QR); inner payloads are also authenticated by PGB-E2EE-v1 Ed25519+X25519+AES-GCM.
+    private fun buildLocalClient(pinnedSha256: String): OkHttpClient {
+        val expected = pinnedSha256.trim().lowercase()
         val tm = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
-            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
+            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+                if (expected.isNotEmpty()) {
+                    if (chain.isEmpty()) throw CertificateException("Empty server certificate chain")
+                    val digest = MessageDigest.getInstance("SHA-256").digest(chain[0].encoded)
+                    val actual = digest.joinToString("") { "%02x".format(it) }
+                    if (actual != expected) {
+                        throw CertificateException("TLS cert pin mismatch: expected $expected, got $actual")
+                    }
+                }
+            }
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         }
         val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), SecureRandom()) }
-        OkHttpClient.Builder()
+        return OkHttpClient.Builder()
             .sslSocketFactory(ssl.socketFactory, tm)
             .hostnameVerifier { _, _ -> true }
             .pingInterval(20, TimeUnit.SECONDS)
@@ -57,7 +69,13 @@ class BridgeClient(
             .build()
     }
 
-    private fun clientFor(isRelay: Boolean): OkHttpClient = if (isRelay) httpPublic else httpLocal
+    private val localClients = ConcurrentHashMap<String, OkHttpClient>()
+
+    private fun clientFor(isRelay: Boolean, pinnedSha256: String = ""): OkHttpClient {
+        if (isRelay) return httpPublic
+        val key = pinnedSha256.trim().lowercase()
+        return localClients.computeIfAbsent(key) { buildLocalClient(key) }
+    }
 
     private var ws: WebSocket? = null
     private var session: E2EESession? = null
@@ -73,12 +91,13 @@ class BridgeClient(
         val token = info.getString("token")
         val localUrl = info.optString("local_url")
         val relayUrl = info.optString("relay_url", "")
+        val tlsCertSha256 = info.optString("tls_cert_sha256", "")
         val targetUrl = localUrl.ifBlank { relayUrl }
         require(targetUrl.isNotBlank()) { "Pairing JSON missing local_url and relay_url" }
 
         val ackDeferred = CompletableDeferred<JSONObject>()
         val isRelayPairing = localUrl.isBlank() && relayUrl.isNotBlank()
-        val pairWs = clientFor(isRelayPairing).newWebSocket(
+        val pairWs = clientFor(isRelayPairing, tlsCertSha256).newWebSocket(
             Request.Builder().url(targetUrl).build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -118,7 +137,8 @@ class BridgeClient(
             laptopEd25519PubB64 = laptopPubB64,
             localUrl = localUrl,
             relayUrl = relayUrl,
-            sas = sas
+            sas = sas,
+            tlsCertSha256 = tlsCertSha256
         )
     }
 
@@ -142,7 +162,7 @@ class BridgeClient(
         var handshake: ClientHandshake? = null
         var relayRegistered = !usingRelay
 
-        ws = clientFor(usingRelay).newWebSocket(
+        ws = clientFor(usingRelay, laptop.tlsCertSha256).newWebSocket(
             Request.Builder().url(url).build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -250,6 +270,24 @@ class BridgeClient(
         } else {
             socket.send(payload.toString())
         }
+    }
+
+    /** Fire-and-forget encrypted event for high-frequency touchpad moves/scrolls (zero reply overhead). */
+    fun sendEvent(cmd: String, args: JSONObject = JSONObject()): Boolean {
+        val s = session ?: return false
+        val socket = ws ?: return false
+        val laptop = activeLaptop ?: return false
+        val id = "e${reqCounter.getAndIncrement()}"
+        val frame = s.encryptJson(
+            JSONObject()
+                .put("id", id)
+                .put("cmd", cmd)
+                .put("args", args)
+                .put("no_reply", true)
+        )
+        val usingRelay = activeMode == TransportMode.INTERNET_RELAY && laptop.relayUrl.isNotBlank()
+        sendEnvelope(socket, laptop.laptopId, usingRelay, frame)
+        return true
     }
 
     suspend fun sendCommand(cmd: String, args: JSONObject = JSONObject()): JSONObject {

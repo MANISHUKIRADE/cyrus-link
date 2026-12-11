@@ -121,6 +121,26 @@ def load_or_create_ssl_context(
     return ctx, cpath, kpath
 
 
+def cert_sha256_fingerprint(cert_path: Path) -> str | None:
+    """Return the lowercase hex SHA-256 fingerprint of a PEM X.509 certificate's DER bytes."""
+    if not cert_path.is_file():
+        return None
+    try:
+        import base64
+        import hashlib
+
+        pem = cert_path.read_text(encoding="utf-8")
+        lines = [
+            line.strip()
+            for line in pem.splitlines()
+            if line.strip() and not line.startswith("-----")
+        ]
+        der = base64.b64decode("".join(lines))
+        return hashlib.sha256(der).hexdigest()
+    except Exception:
+        return None
+
+
 def load_env_file(env_path: Path) -> None:
     """Load KEY=VALUE lines from ~/.config/pixel-gemini-bridge/env without overriding existing env."""
     if not env_path.is_file():

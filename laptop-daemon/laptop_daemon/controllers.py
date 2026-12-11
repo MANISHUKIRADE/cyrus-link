@@ -22,6 +22,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .platform_uinput import UInputVirtualDevice as _UInputVirtualDevice
+
 try:
     import psutil  # type: ignore
 except ImportError:  # pragma: no cover
@@ -540,13 +542,37 @@ class SystemController:
                     continue
 
         windows: list[dict[str, str]] = []
-        if shutil.which("wmctrl"):
+        # 1. Wayland-native AT-SPI2 window enumeration (sees hidden, background & other-workspace windows!)
+        try:
+            import gi
+
+            gi.require_version("Atspi", "2.0")
+            from gi.repository import Atspi
+
+            desktop = Atspi.get_desktop(0)
+            for i in range(min(desktop.get_child_count(), 30)):
+                app = desktop.get_child_at_index(i)
+                if not app:
+                    continue
+                aname = (app.get_name() or "").strip()
+                for j in range(min(app.get_child_count(), 12)):
+                    w = app.get_child_at_index(j)
+                    if not w:
+                        continue
+                    title = (w.get_name() or "").strip()
+                    if title:
+                        windows.append({"app": aname, "title": title[:160], "source": "atspi2"})
+        except Exception:
+            pass
+
+        # 2. X11/XWayland fallback via wmctrl
+        if not windows and shutil.which("wmctrl"):
             rc, out, _ = _run(["wmctrl", "-lp"], timeout=2.0)
             if rc == 0:
                 for line in out.splitlines():
                     parts = line.split(None, 4)
                     if len(parts) >= 5:
-                        windows.append({"id": parts[0], "pid": parts[2], "title": parts[4].strip()})
+                        windows.append({"id": parts[0], "pid": parts[2], "title": parts[4].strip(), "source": "wmctrl"})
 
         return {
             "ok": True,
@@ -702,11 +728,15 @@ class SystemController:
 
 
 class InputController:
-    """Remote touchpad & keyboard injection supporting Wayland (ydotool/wtype) and X11 (xdotool)."""
+    """Remote touchpad & keyboard injection supporting native /dev/uinput, Wayland (ydotool/wtype), and X11 (xdotool)."""
+
+    def __init__(self) -> None:
+        self._uinput = _UInputVirtualDevice()
 
     def backend_info(self) -> dict[str, Any]:
         return {
             "session_type": os.environ.get("XDG_SESSION_TYPE", "unknown"),
+            "uinput": self._uinput.is_available(),
             "ydotool": bool(shutil.which("ydotool")),
             "wtype": bool(shutil.which("wtype")),
             "xdotool": bool(shutil.which("xdotool")),
@@ -714,6 +744,12 @@ class InputController:
 
     def mouse_move(self, dx: int, dy: int) -> dict[str, Any]:
         dx, dy = int(dx), int(dy)
+        if self._uinput.is_available():
+            try:
+                self._uinput.mouse_move(dx, dy)
+                return {"ok": True, "backend": "uinput"}
+            except OSError as exc:
+                pass
         if shutil.which("ydotool"):
             rc, _, err = _run(["ydotool", "mousemove", "--", str(dx), str(dy)])
             return {"ok": rc == 0, "error": err or None}
@@ -722,7 +758,7 @@ class InputController:
             return {"ok": rc == 0, "error": err or None}
         return {
             "ok": False,
-            "error": "Install 'ydotool' (Wayland) or 'xdotool' (X11) for remote touchpad",
+            "error": "No input backend available (/dev/uinput, ydotool, or xdotool)",
         }
 
     def mouse_click(self, button: str = "left", double: bool = False) -> dict[str, Any]:
@@ -730,6 +766,12 @@ class InputController:
         btn_map_xdo = {"left": "1", "middle": "2", "right": "3"}
         if button not in btn_map_xdo:
             return {"ok": False, "error": f"Unknown button: {button}"}
+        if self._uinput.is_available():
+            try:
+                self._uinput.mouse_click(button, double=double)
+                return {"ok": True, "backend": "uinput"}
+            except OSError:
+                pass
         count = 2 if double else 1
         if shutil.which("ydotool"):
             args = ["ydotool", "click"]
@@ -741,10 +783,16 @@ class InputController:
         if shutil.which("xdotool"):
             rc, _, err = _run(["xdotool", "click", "--repeat", str(count), btn_map_xdo[button]])
             return {"ok": rc == 0, "error": err or None}
-        return {"ok": False, "error": "Install 'ydotool' (Wayland) or 'xdotool' (X11)"}
+        return {"ok": False, "error": "No input backend available (/dev/uinput, ydotool, or xdotool)"}
 
     def mouse_scroll(self, dy: int) -> dict[str, Any]:
         dy = int(dy)
+        if self._uinput.is_available():
+            try:
+                self._uinput.mouse_scroll(dy)
+                return {"ok": True, "backend": "uinput"}
+            except OSError:
+                pass
         if shutil.which("ydotool"):
             rc, _, err = _run(["ydotool", "mousemove", "-w", "--", "0", str(dy)])
             return {"ok": rc == 0, "error": err or None}
@@ -752,10 +800,16 @@ class InputController:
             btn = "4" if dy > 0 else "5"
             rc, _, err = _run(["xdotool", "click", "--repeat", str(max(1, abs(dy))), btn])
             return {"ok": rc == 0, "error": err or None}
-        return {"ok": False, "error": "Install 'ydotool' (Wayland) or 'xdotool' (X11)"}
+        return {"ok": False, "error": "No input backend available (/dev/uinput, ydotool, or xdotool)"}
 
     def type_text(self, text: str) -> dict[str, Any]:
         text = text[:1000]
+        if self._uinput.is_available():
+            try:
+                self._uinput.type_text(text)
+                return {"ok": True, "backend": "uinput"}
+            except OSError:
+                pass
         if shutil.which("wtype"):
             rc, _, err = _run(["wtype", "--", text])
             return {"ok": rc == 0, "error": err or None}
@@ -765,17 +819,23 @@ class InputController:
         if shutil.which("xdotool"):
             rc, _, err = _run(["xdotool", "type", "--clearmodifiers", "--", text])
             return {"ok": rc == 0, "error": err or None}
-        return {"ok": False, "error": "Install 'wtype'/'ydotool' (Wayland) or 'xdotool' (X11)"}
+        return {"ok": False, "error": "No input backend available (/dev/uinput, wtype, ydotool, or xdotool)"}
 
     def key_combo(self, combo: str) -> dict[str, Any]:
         if not re.fullmatch(r"[A-Za-z0-9_+ -]{1,40}", combo):
             return {"ok": False, "error": "Invalid key combo"}
+        if self._uinput.is_available():
+            try:
+                if self._uinput.key_combo(combo):
+                    return {"ok": True, "backend": "uinput"}
+            except OSError:
+                pass
         if shutil.which("xdotool"):
             rc, _, err = _run(["xdotool", "key", combo])
             return {"ok": rc == 0, "error": err or None}
         return {
             "ok": False,
-            "error": "Key combos need xdotool (X11) or ydotool keycode mapping on Wayland",
+            "error": "Key combos need /dev/uinput, xdotool (X11), or ydotool on Wayland",
         }
 
 

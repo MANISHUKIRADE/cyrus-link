@@ -12,7 +12,8 @@ data class PairedLaptop(
     val laptopEd25519PubB64: String,
     val localUrl: String,
     val relayUrl: String,
-    val sas: String
+    val sas: String,
+    val tlsCertSha256: String = ""
 )
 
 /**
@@ -56,6 +57,7 @@ class SecureVault(context: Context) {
             .putString("local_url", laptop.localUrl)
             .putString("relay_url", laptop.relayUrl)
             .putString("sas", laptop.sas)
+            .putString("tls_cert_sha256", laptop.tlsCertSha256)
             .apply()
     }
 
@@ -68,7 +70,8 @@ class SecureVault(context: Context) {
             laptopEd25519PubB64 = pub,
             localUrl = prefs.getString("local_url", "") ?: "",
             relayUrl = prefs.getString("relay_url", "") ?: "",
-            sas = prefs.getString("sas", "") ?: ""
+            sas = prefs.getString("sas", "") ?: "",
+            tlsCertSha256 = prefs.getString("tls_cert_sha256", "") ?: ""
         )
     }
 
@@ -80,6 +83,7 @@ class SecureVault(context: Context) {
             .remove("local_url")
             .remove("relay_url")
             .remove("sas")
+            .remove("tls_cert_sha256")
             .apply()
     }
 }

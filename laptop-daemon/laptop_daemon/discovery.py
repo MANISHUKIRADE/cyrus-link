@@ -80,3 +80,35 @@ def render_ascii_qr(data: str) -> str | None:
         return buf.getvalue()
     except Exception:
         return None
+
+
+def render_svg_qr(data: str) -> str | None:
+    """Render a crisp self-contained SVG QR code if `qrcode` is installed."""
+    try:
+        import qrcode  # type: ignore
+
+        qr = qrcode.QRCode(
+            version=None,
+            error_correction=qrcode.constants.ERROR_CORRECT_M,
+            box_size=1,
+            border=3,
+        )
+        qr.add_data(data)
+        qr.make(fit=True)
+        matrix = qr.get_matrix()
+        size = len(matrix)
+        rects = []
+        for y, row in enumerate(matrix):
+            for x, cell in enumerate(row):
+                if cell:
+                    rects.append(f"M{x},{y}h1v1h-1z")
+        path_d = "".join(rects)
+        return (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" '
+            f'shape-rendering="crispEdges" role="img" aria-label="Cyrus Link Pairing QR Code">'
+            f'<rect width="{size}" height="{size}" fill="#ffffff"/>'
+            f'<path d="{path_d}" fill="#0b0914"/>'
+            f"</svg>"
+        )
+    except Exception:
+        return None

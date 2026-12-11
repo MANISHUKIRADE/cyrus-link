@@ -384,7 +384,8 @@
               <button type="button" class="chip" data-preset-name="Aria" data-preset-wake="hey aria">Aria</button>
             </div>
             <div class="form-grid">
-              <label class="field"><span>Name</span><input id="cfg-name" type="text" placeholder="Cyrus" /></label>
+              <label class="field field-full"><span>Your name (owner)</span><input id="cfg-owner-name" type="text" placeholder="e.g. Manish" /></label>
+              <label class="field"><span>Assistant name</span><input id="cfg-name" type="text" placeholder="Cyrus" /></label>
               <label class="field"><span>Wake phrase</span><input id="cfg-wake" type="text" placeholder="hey cyrus" /></label>
               <label class="field field-full"><span>Brain</span>
                 <select id="cfg-provider">
@@ -663,12 +664,25 @@
 
   <dialog id="pair-dialog" class="sheet">
     <h2 class="sheet-title">Pair your Pixel</h2>
-    <p class="muted-note">Run <code>gemini-laptop pair --tls</code> on the laptop, then paste the one-time pairing code here.</p>
-    <textarea id="pair-json" rows="4" placeholder='{"v":1,"laptop_id":"…","token":"…"}'></textarea>
-    <p id="pair-status" class="save-note warn"></p>
-    <div class="btn-row btn-row-end">
-      <button id="btn-pair-cancel" type="button" class="btn">Close</button>
-      <button id="btn-pair-submit" type="button" class="btn btn-primary">Verify and pair</button>
+    <div id="pair-qr-view" hidden>
+      <p class="muted-note">Open <strong>Cyrus Link</strong> on your Pixel → tap <strong>Pair</strong> → <strong>Scan QR with Camera</strong>.</p>
+      <div id="pair-qr-box" style="background:#fff;border-radius:16px;padding:14px;width:248px;height:248px;margin:14px auto;display:flex;align-items:center;justify-content:center;"></div>
+      <p id="pair-qr-meta" class="muted-note" style="text-align:center;"></p>
+      <textarea id="pair-qr-json" rows="3" readonly style="font-size:11px;opacity:.85;"></textarea>
+      <div class="btn-row btn-row-end" style="margin-top:10px;">
+        <button id="btn-pair-copy" type="button" class="btn">Copy JSON</button>
+        <button id="btn-pair-refresh" type="button" class="btn">New QR</button>
+        <button id="btn-pair-qr-close" type="button" class="btn btn-primary">Done</button>
+      </div>
+    </div>
+    <div id="pair-remote-view">
+      <p class="muted-note">Open the Cyrus dashboard on your laptop and click <strong>Pair Pixel</strong>, then paste the one-time pairing JSON here.</p>
+      <textarea id="pair-json" rows="4" placeholder='{"v":1,"laptop_id":"…","token":"…"}'></textarea>
+      <p id="pair-status" class="save-note warn"></p>
+      <div class="btn-row btn-row-end">
+        <button id="btn-pair-cancel" type="button" class="btn">Close</button>
+        <button id="btn-pair-submit" type="button" class="btn btn-primary">Verify and pair</button>
+      </div>
     </div>
   </dialog>
 

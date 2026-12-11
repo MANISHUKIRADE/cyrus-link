@@ -10,8 +10,12 @@ Serves:
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+import hmac
 import json
 import logging
+import os
+import secrets
 import ssl
 import time
 from pathlib import Path
@@ -36,11 +40,12 @@ from .crypto import (
     TrustStore,
     b64u_encode,
 )
-from .discovery import MDNSAdvertiser, detect_lan_ip
+from .discovery import MDNSAdvertiser, detect_lan_ip, render_svg_qr
 from .gemini_agent import GeminiLaptopAgent
 from .mcp_bridge import McpBridge
 from .memory_harness import CyrusBrainStore
 from .proactive import ProactiveAlert, ProactiveGuardian
+from .tls import cert_sha256_fingerprint
 from .voice_sirius import speak_text
 from .ws_lite import HTTPWebSocketServer, WebSocketClosed, WebSocketConnection, ws_connect
 
@@ -73,6 +78,13 @@ CMD_TO_SCOPE = {
     "voice.test": "system",
     "voice.history": "system",
     "memory.episodes": "system",
+    "devops.snapshot": "system",
+    "devops.action": "shell",
+    "graph.stats": "system",
+    "graph.upsert": "system",
+    "rl.status": "system",
+    "rl.feedback": "system",
+    "harness.summary": "system",
     "media.control": "media",
     "input.mouse_move": "input",
     "input.mouse_click": "input",
@@ -136,6 +148,8 @@ class BridgeDaemon:
     ):
         self.config_dir = config_dir
         self.config_dir.mkdir(parents=True, exist_ok=True)
+        self.local_token = secrets.token_urlsafe(32)
+        self._write_local_token()
         self.identity = DeviceIdentity.load_or_create(self.config_dir / "identity.json")
         self.trust_store = TrustStore(self.config_dir / "paired_devices.json")
         self.config_store = AssistantConfigStore(self.config_dir)
@@ -208,6 +222,8 @@ class BridgeDaemon:
         self._relay_conn: WebSocketConnection | None = None
         self._relay_sessions: dict[str, E2EESession] = {}
         self._local_sessions: dict[WebSocketConnection, E2EESession] = {}
+        self._io_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="cyrus-io")
+        self._input_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cyrus-input")
         self._running = False
 
     def create_pairing_payload(
@@ -225,6 +241,10 @@ class BridgeDaemon:
             "token": pt.token,
             "exp": pt.expires_at,
         }
+        if self.ssl_context:
+            fp = cert_sha256_fingerprint(self.config_dir / "tls_cert.pem")
+            if fp:
+                payload["tls_cert_sha256"] = fp
         if self.relay_url:
             payload["relay_url"] = self.relay_url
         self.audit.record("pair_token_created", exp=pt.expires_at, scopes=pt.scopes)
@@ -245,6 +265,24 @@ class BridgeDaemon:
         self.audit.record("config_updated", keys=sorted(k for k in updates.keys() if "KEY" not in k))
         return self.config_store.public_state()
 
+    def _write_local_token(self) -> None:
+        token_path = self.config_dir / "local_token"
+        tmp = token_path.with_suffix(".tmp")
+        tmp.write_text(self.local_token, encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, token_path)
+
+    def _is_valid_local_token(self, headers: dict[str, str]) -> bool:
+        tok = headers.get("x-cyrus-token", "").strip()
+        if not tok:
+            auth = headers.get("authorization", "").strip()
+            if auth.lower().startswith("bearer "):
+                tok = auth[7:].strip()
+        return bool(tok) and hmac.compare_digest(tok, self.local_token)
+
     def _handle_http(
         self,
         method: str,
@@ -254,6 +292,22 @@ class BridgeDaemon:
         headers: dict[str, str] | None = None,
     ) -> Any:
         headers = headers or {}
+        if (
+            method == "GET"
+            and path in ("/", "/index.html")
+            and peer_ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+            and self.static_dir is not None
+        ):
+            idx = self.static_dir / "index.html"
+            if idx.is_file():
+                html = idx.read_text(encoding="utf-8")
+                meta = f'<meta name="cyrus-local-token" content="{self.local_token}" />'
+                if "</head>" in html:
+                    html = html.replace("</head>", f"  {meta}\n</head>", 1)
+                else:
+                    html = meta + html
+                return 200, "text/html; charset=utf-8", html.encode("utf-8")
+
         if method == "GET" and path == "/health":
             res = json.dumps(
                 {
@@ -282,6 +336,10 @@ class BridgeDaemon:
             # pages cannot send without a CORS preflight (which we never approve).
             if method == "POST" and headers and headers.get("x-cyrus-local") != "1":
                 return 403, "application/json", b'{"ok":false,"error":"Missing local UI header"}'
+            # Per-boot local auth token guard: prevents unauthorized local processes
+            # from calling /api/local/* without read access to ~/.config/.../local_token.
+            if not self._is_valid_local_token(headers):
+                return 403, "application/json", b'{"ok":false,"error":"Invalid or missing local auth token"}'
             if method == "POST" and path == "/api/local/cmd":
                 return self._handle_local_cmd(body)
             if method == "GET" and path == "/api/local/config":
@@ -495,6 +553,19 @@ class BridgeDaemon:
                     target_type=str(req.get("target_type", "entity")),
                 )
                 return 200, "application/json", json.dumps(res).encode("utf-8")
+            if method == "POST" and path == "/api/local/pair":
+                payload = self.create_pairing_payload(ttl_seconds=180)
+                payload_json = json.dumps(payload, separators=(",", ":"))
+                qr_svg = render_svg_qr(payload_json)
+                return 200, "application/json", json.dumps(
+                    {
+                        "ok": True,
+                        "payload": payload,
+                        "payload_json": payload_json,
+                        "qr_svg": qr_svg,
+                        "expires_in": 180,
+                    }
+                ).encode("utf-8")
             if method == "GET" and path == "/api/local/harness":
                 return 200, "application/json", json.dumps(
                     {
@@ -506,12 +577,13 @@ class BridgeDaemon:
                 ).encode("utf-8")
             if method == "POST" and path == "/api/local/ask":
                 req = json.loads(body.decode("utf-8") or "{}")
+                sess_key = str(req.get("session_key") or "localhost-ui")[:64]
 
                 async def _ask() -> tuple[int, str, bytes]:
                     res = await asyncio.to_thread(
                         self.gemini.ask,
                         prompt=str(req.get("prompt", "")),
-                        session_key="localhost-ui",
+                        session_key=sess_key,
                         provider=req.get("provider"),
                     )
                     return 200, "application/json", json.dumps(res).encode("utf-8")
@@ -581,6 +653,12 @@ class BridgeDaemon:
         if self._mdns:
             self._mdns.stop()
             self._mdns = None
+        try:
+            self.input_ctrl._uinput.close()
+        except Exception:
+            pass
+        self._io_pool.shutdown(wait=False)
+        self._input_pool.shutdown(wait=False)
         if self._local_plain_ui is not None:
             await self._local_plain_ui.stop()
         await self._http_ws.stop()
@@ -758,6 +836,8 @@ class BridgeDaemon:
 
             plaintext = session.decrypt_json(msg)
             reply_plain = await self._dispatch_command(plaintext, session, peer)
+            if plaintext.get("no_reply"):
+                return None, session
             return session.encrypt_json(reply_plain), session
 
         raise CryptoError(f"Unsupported message type: {mtype}")
@@ -794,7 +874,10 @@ class BridgeDaemon:
         if cmd != "input.mouse_move":
             self.audit.record("command", peer=peer, client_id=session.peer_device_id, cmd=cmd)
 
-        result = await asyncio.to_thread(self._execute_sync_command, cmd, args, session)
+        # Route low-latency input events to a dedicated pool so slow LLM calls never block the cursor
+        loop = asyncio.get_running_loop()
+        pool = self._input_pool if cmd.startswith("input.") else self._io_pool
+        result = await loop.run_in_executor(pool, self._execute_sync_command, cmd, args, session)
         return {"id": req_id, "cmd": cmd, **result}
 
     def _execute_sync_command(
@@ -894,6 +977,51 @@ class BridgeDaemon:
             return {
                 "ok": True,
                 "episodes": self.brain_store.recent_episodes(limit=25, max_age_seconds=7 * 86400),
+            }
+        if cmd == "devops.snapshot":
+            return {"ok": True, **self.gemini.devops_ctrl.snapshot()}
+        if cmd == "devops.action":
+            dc = self.gemini.devops_ctrl
+            action = str(args.get("action") or "")
+            if action == "kill_port":
+                return dc.kill_port(int(args.get("port", 0)))
+            if action == "docker_restart":
+                return dc.docker_restart(str(args.get("container", "")))
+            if action == "docker_logs":
+                return dc.docker_logs(str(args.get("container", "")), int(args.get("tail", 80)))
+            if action == "systemd_restart":
+                return dc.systemd_restart(str(args.get("service", "")), True)
+            if action == "git_status":
+                return dc.git_status_summary(str(args.get("repo_path", "")))
+            return {"ok": False, "error": f"Unknown devops action: {action}"}
+        if cmd == "graph.stats":
+            return {"ok": True, **self.brain_store.graph_stats(limit=int(args.get("limit", 20)))}
+        if cmd == "graph.upsert":
+            return self.brain_store.graph_upsert_fact(
+                subject=str(args.get("subject", "")),
+                relation=str(args.get("relation", "")),
+                target=str(args.get("target", "")),
+                subject_type=str(args.get("subject_type", "entity")),
+                target_type=str(args.get("target_type", "entity")),
+            )
+        if cmd == "rl.status":
+            return {"ok": True, **self.brain_store.rl_summary()}
+        if cmd == "rl.feedback":
+            return self.brain_store.record_rl_feedback(
+                reward=float(args.get("reward", 0.0)),
+                user_text=str(args.get("user_text", "")),
+                reply_text=str(args.get("reply_text", "")),
+                tools=list(args.get("tools") or []),
+                provider=str(args.get("provider", "")),
+                note=str(args.get("note", "")),
+            )
+        if cmd == "harness.summary":
+            return {
+                "ok": True,
+                **self.brain_store.harness_summary(),
+                "memories": self.brain_store.recall(limit=25),
+                "mcp": self.mcp_bridge.list_configured_servers(),
+                "browsers": self.system_ctrl.list_browsers(),
             }
         if cmd == "media.control":
             return self.system_ctrl.media_control(str(args.get("action", "play-pause")))

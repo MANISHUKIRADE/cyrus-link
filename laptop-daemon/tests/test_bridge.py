@@ -871,12 +871,23 @@ class TestLiveDaemonAndRelayE2E(unittest.IsolatedAsyncioTestCase):
             daemon.gemini._use_ant_cli = False
             port = await daemon.start()
             try:
-                ok_hdr = {"Content-Type": "application/json", "X-Cyrus-Local": "1"}
+                ok_hdr = {
+                    "Content-Type": "application/json",
+                    "X-Cyrus-Local": "1",
+                    "X-Cyrus-Token": daemon.local_token,
+                }
                 body = json.dumps({"cmd": "files.list", "args": {"path": ""}}).encode()
                 status, res = await raw_http(port, "POST", "/api/local/cmd", body, ok_hdr)
                 self.assertEqual(status, 200)
                 self.assertTrue(res["ok"])
                 self.assertIn("hello.txt", [e["name"] for e in res["entries"]])
+
+                # Local auth token guard: missing or invalid token is rejected
+                status, res = await raw_http(
+                    port, "POST", "/api/local/cmd", body, {"Content-Type": "application/json", "X-Cyrus-Local": "1"}
+                )
+                self.assertEqual(status, 403)
+                self.assertFalse(res["ok"])
 
                 # CSRF guard: missing custom header is rejected
                 status, res = await raw_http(port, "POST", "/api/local/cmd", body, {"Content-Type": "text/plain"})
