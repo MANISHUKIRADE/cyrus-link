@@ -732,5 +732,54 @@ def run_hud_overlay(demo: bool = False) -> None:
             )[1],
         )
 
-    CyrusHudWindow()
+    class CyrusDockPill(Gtk.Window):
+        """Always-visible mini floating Cyrus button on the right edge to pop open the HUD anytime."""
+
+        def __init__(self, hud_win: CyrusHudWindow) -> None:
+            super().__init__(type=Gtk.WindowType.TOPLEVEL)
+            self._hud = hud_win
+            self.set_title("Cyrus Launcher")
+            self.set_decorated(False)
+            self.set_resizable(False)
+            self.set_skip_taskbar_hint(True)
+            self.set_skip_pager_hint(True)
+            self.set_accept_focus(False)
+            self.set_keep_above(True)
+            self.set_app_paintable(True)
+            screen = self.get_screen()
+            visual = screen.get_rgba_visual() if screen else None
+            if visual:
+                self.set_visual(visual)
+
+            if _HAS_LAYER_SHELL and GtkLayerShell is not None:
+                GtkLayerShell.init_for_window(self)
+                GtkLayerShell.set_namespace(self, "cyrus-dock-pill")
+                GtkLayerShell.set_layer(self, GtkLayerShell.Layer.TOP)
+                GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.NONE)
+                GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.RIGHT, True)
+                GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.BOTTOM, True)
+                GtkLayerShell.set_margin(self, GtkLayerShell.Edge.RIGHT, 14)
+                GtkLayerShell.set_margin(self, GtkLayerShell.Edge.BOTTOM, 84)
+
+            btn = Gtk.Button(label="C")
+            btn.set_tooltip_text("Click to open Cyrus HUD")
+            btn.set_size_request(42, 42)
+            btn.get_style_context().add_class("hud-send")
+            btn.connect("clicked", self._on_open_hud)
+            self.add(btn)
+            self.show_all()
+
+        def _on_open_hud(self, _btn) -> None:
+            self._hud.manually_hidden_ts = 0.0
+            publish_hud_state(
+                state="wake",
+                assistant_name="Cyrus",
+                subtitle="Ready — speak or type your command below",
+                mood="warm",
+                audio_level=0.5,
+                ttl_seconds=30.0,
+            )
+
+    hud = CyrusHudWindow()
+    CyrusDockPill(hud)
     Gtk.main()

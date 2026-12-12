@@ -1645,14 +1645,14 @@ def run_voice_loop(
                         flush=True,
                     )
                     continue
-                vp_thr = float(cur_cfg.get("voiceprint_threshold", 0.78))
+                vp_thr = float(cur_cfg.get("voiceprint_threshold", 0.72))
                 word_count = len(transcript.split())
-                # Short 2-3 word wake phrases ("Hey Cyrus") naturally score ~0.08-0.10 lower on GE2E than full sentences,
-                # while full commands and follow-up turns enforce the strict full threshold (0.78).
+                # Short 2-3 word wake phrases ("Hey Cyrus") naturally score ~0.10-0.12 lower on GE2E than full sentences,
+                # while full commands and follow-up turns enforce the full threshold (0.72).
                 if has_wake_phrase and not in_followup and word_count <= 3:
-                    eff_thr = max(0.65, round(vp_thr - 0.12, 2))
+                    eff_thr = max(0.60, round(vp_thr - 0.12, 2))
                 elif has_wake_phrase and not in_followup and word_count <= 6:
-                    eff_thr = max(0.72, round(vp_thr - 0.05, 2))
+                    eff_thr = max(0.66, round(vp_thr - 0.06, 2))
                 else:
                     eff_thr = vp_thr
                 ok_speaker, sim = vp_store.verify(meta.get("embedding"), threshold=eff_thr)
