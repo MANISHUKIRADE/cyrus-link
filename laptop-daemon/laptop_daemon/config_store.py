@@ -40,8 +40,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "stt_free_tier_only": True,  # Use Google Chirp 3 strictly within 60 free min/mo, then auto-fallback to local GPU Whisper
     "stt_language": "en-IN",
     "whisper_model": "small",
-    "tts_engine": "piper",  # piper (default, offline) | spd_say | google_cloud_tts | edge_tts | gemini_tts
-    "tts_voice": "en-IN-Chirp3-HD-Charon",
+    "tts_engine": "kokoro",  # kokoro (default, offline 24kHz GPU/CPU) | piper | spd_say | google_cloud_tts | edge_tts | gemini_tts
+    "tts_voice": "am_michael",
     "gcp_project_id": "",
     "gcp_region": "us",
     "monthly_budget_usd": 8.50,

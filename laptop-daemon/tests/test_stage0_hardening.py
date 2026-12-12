@@ -31,7 +31,7 @@ from laptop_daemon.voice_sirius import speak_text, verify_owner_before_cloud
 class TestStage0Hardening(unittest.TestCase):
     def test_local_first_defaults_and_zero_network_egress_on_default_tts(self) -> None:
         self.assertEqual(DEFAULT_CONFIG["stt_engine"], "whisper_local")
-        self.assertEqual(DEFAULT_CONFIG["tts_engine"], "piper")
+        self.assertEqual(DEFAULT_CONFIG["tts_engine"], "kokoro")
 
         with tempfile.TemporaryDirectory() as tmp:
             cfg_dir = Path(tmp)
@@ -49,7 +49,7 @@ class TestStage0Hardening(unittest.TestCase):
                     gemini_api_key="fake-key-should-not-be-used",
                     config_dir=cfg_dir,
                 )
-            self.assertIn(engine, ("piper_local", "spd_say", "espeak_ng", "none"))
+            self.assertIn(engine, ("kokoro_local", "piper_local", "spd_say", "espeak_ng", "none"))
 
     def test_owner_voiceprint_verified_before_cloud_stt(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

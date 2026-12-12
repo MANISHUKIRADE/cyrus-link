@@ -591,6 +591,43 @@ def is_tts_active_or_recent(cfg_dir: Path, cooldown_sec: float = 0.75) -> bool:
         return False
 
 
+_KOKORO_INSTANCE: Any = None
+_KOKORO_VOICES = {
+    "am_michael", "am_fenrir", "am_adam", "am_echo", "am_eric", "am_liam", "am_onyx", "am_puck",
+    "bm_george", "bm_daniel", "bm_fable", "bm_lewis",
+    "af_heart", "af_bella", "af_nicole", "af_sarah", "af_sky", "bf_emma", "bf_isabella",
+}
+
+
+def _speak_kokoro_tts(text: str, config_dir: Path, voice_hint: str = "") -> bool:
+    """Synthesize studio-quality 24 kHz human speech 100% offline using Kokoro-82M ONNX (GPU when available)."""
+    global _KOKORO_INSTANCE
+    model_path = config_dir / "voices" / "kokoro-v1.0.onnx"
+    voices_path = config_dir / "voices" / "voices-v1.0.bin"
+    if not (model_path.is_file() and voices_path.is_file()):
+        return False
+    try:
+        import numpy as np  # type: ignore
+        import onnxruntime as ort  # type: ignore
+        from kokoro_onnx import Kokoro  # type: ignore
+
+        if _KOKORO_INSTANCE is None:
+            providers = ort.get_available_providers()
+            if "CUDAExecutionProvider" in providers:
+                os.environ.setdefault("ONNX_PROVIDER", "CUDAExecutionProvider")
+            _KOKORO_INSTANCE = Kokoro(str(model_path), str(voices_path))
+        v = (voice_hint or "").strip()
+        if v not in _KOKORO_VOICES:
+            v = "am_michael"
+        samples, sample_rate = _KOKORO_INSTANCE.create(text, voice=v, speed=1.0, lang="en-us")
+        pcm = (np.clip(samples, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+        if pcm:
+            return _play_raw_pcm(pcm, sample_rate=int(sample_rate))
+    except Exception:
+        pass
+    return False
+
+
 def _find_piper_model(config_dir: Path, voice_hint: str = "") -> Path | None:
     """Locate a local Piper ONNX voice model if installed (100% offline)."""
     search_dirs = [
@@ -698,8 +735,10 @@ def speak_text(
             if _speak_edge_tts(clean, tts_voice):
                 return "edge_tts"
 
-        # 2. Offline-first local neural TTS (Piper)
-        if eng in ("piper", "local", "auto", "google_cloud_tts", "gemini_tts", "edge_tts"):
+        # 2. Offline-first local neural TTS (Kokoro-82M 24 kHz studio voice -> Piper)
+        if eng in ("kokoro", "piper", "local", "auto", "google_cloud_tts", "gemini_tts", "edge_tts"):
+            if _speak_kokoro_tts(clean, cfg_dir, tts_voice):
+                return "kokoro_local"
             if _speak_piper_tts(clean, cfg_dir, tts_voice):
                 return "piper_local"
 
