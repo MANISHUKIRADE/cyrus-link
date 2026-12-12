@@ -1498,6 +1498,8 @@ def run_voice_loop(
     speech_buf = bytearray()
     in_speech = False
     speech_start_ts = 0.0
+    utterance_peak_rms = 0.0
+    utterance_rms_hist: list[float] = []
     silence_frames = 0
     dead_mic_frames = 0
     conversation_until = 0.0
@@ -1522,6 +1524,8 @@ def run_voice_loop(
                     speech_buf.clear()
                     in_speech = False
                     silence_frames = 0
+                    utterance_peak_rms = 0.0
+                    utterance_rms_hist.clear()
                 if is_voice_enrolling(store.config_dir, cooldown_sec=1.5):
                     conversation_until = 0.0
                 pre_roll.clear()
@@ -1530,8 +1534,8 @@ def run_voice_loop(
             cur_cfg = store.load()
             sens = float(cur_cfg.get("vad_sensitivity", 1.45))
             ac_rms = pcm_ac_rms(frame)
-            # Cap ambient floor at 360 so a loud transient/fan never pushes threshold above normal speech
-            effective_floor = min(ac_noise_floor, 360.0)
+            # Allow ambient floor up to 4500 so high-gain laptop mics / cooling fans never lock VAD open
+            effective_floor = min(ac_noise_floor, 4500.0)
             threshold = max(170.0, effective_floor * sens)
 
             if not in_speech:
@@ -1539,13 +1543,15 @@ def run_voice_loop(
                 if ac_rms > threshold:
                     in_speech = True
                     speech_start_ts = time.time()
+                    utterance_peak_rms = ac_rms
+                    utterance_rms_hist = [ac_rms]
                     silence_frames = 0
                     dead_mic_frames = 0
                     speech_buf.clear()
                     for prev in pre_roll:
                         speech_buf.extend(prev)
                 else:
-                    ac_noise_floor = min(380.0, ac_noise_floor * 0.92 + ac_rms * 0.08)
+                    ac_noise_floor = min(4500.0, ac_noise_floor * 0.90 + ac_rms * 0.10)
                     # Self-recover if PipeWire bound us to a dead/unplugged mic on boot (<20 AC-RMS for ~10s)
                     if ac_rms < 20.0:
                         dead_mic_frames += 1
@@ -1569,21 +1575,35 @@ def run_voice_loop(
                 continue
 
             speech_buf.extend(frame)
-            if ac_rms > threshold * 0.80:
+            utterance_rms_hist.append(ac_rms)
+            if ac_rms > utterance_peak_rms:
+                utterance_peak_rms = ac_rms
+
+            # End-of-speech triggers when RMS drops back near noise floor OR >10 dB below utterance peak
+            end_thr = max(effective_floor * 1.20, threshold * 0.82, utterance_peak_rms * 0.35)
+            if ac_rms > end_thr:
                 silence_frames = 0
             else:
                 silence_frames += 1
 
-            # Ultra-snappy 0.8s end-of-speech pause (4 frames @ 200ms) to minimize voice drag,
-            # up to 20s max continuous speech
-            max_bytes = SAMPLE_RATE * 2 * 20
-            if silence_frames < 4 and len(speech_buf) < max_bytes:
+            # Snappy 0.6s end-of-speech pause (3 frames @ 200ms), 10s safety cap
+            max_bytes = SAMPLE_RATE * 2 * 10
+            if silence_frames < 3 and len(speech_buf) < max_bytes:
                 continue
+
+            # If we hit the 10s cap (e.g. fan noise jumped), re-anchor ambient floor to the quietest 25% of frames
+            if len(speech_buf) >= max_bytes and len(utterance_rms_hist) >= 8:
+                sorted_rms = sorted(utterance_rms_hist)
+                q25 = sorted_rms[len(sorted_rms) // 4]
+                if q25 > ac_noise_floor:
+                    ac_noise_floor = min(4500.0, ac_noise_floor * 0.5 + q25 * 0.5)
 
             pcm_copy = bytes(speech_buf)
             speech_buf.clear()
             in_speech = False
             silence_frames = 0
+            utterance_peak_rms = 0.0
+            utterance_rms_hist.clear()
 
             if len(pcm_copy) < int(SAMPLE_RATE * 2 * 0.45):
                 continue
