@@ -27,6 +27,7 @@ SUGGESTED_NAMES = [
 ]
 
 DEFAULT_CONFIG: dict[str, Any] = {
+    "owner_name": "",
     "assistant_name": "Cyrus",
     "wake_word": "hey cyrus",
     "ai_provider": "auto",  # auto | claude | gemini
@@ -35,11 +36,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "claude_haiku_model": "claude-haiku-4-5",
     "claude_opus_model": "claude-opus-4-6",
     "smart_routing_enabled": True,
-    "stt_engine": "cloud_chirp3_hybrid",  # cloud_chirp3_hybrid | whisper_local | cloud_chirp3_always | gemini_audio
+    "stt_engine": "whisper_local",  # whisper_local (default, offline) | cloud_chirp3_hybrid | cloud_chirp3_always | gemini_audio
     "stt_free_tier_only": True,  # Use Google Chirp 3 strictly within 60 free min/mo, then auto-fallback to local GPU Whisper
     "stt_language": "en-IN",
     "whisper_model": "small",
-    "tts_engine": "auto",  # auto | google_cloud_tts | edge_tts | gemini_tts | spd_say
+    "tts_engine": "piper",  # piper (default, offline) | spd_say | google_cloud_tts | edge_tts | gemini_tts
     "tts_voice": "en-IN-Chirp3-HD-Charon",
     "gcp_project_id": "",
     "gcp_region": "us",

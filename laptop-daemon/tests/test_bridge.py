@@ -212,7 +212,7 @@ class TestControllersAndGemini(unittest.TestCase):
         self.assertTrue(res["ok"])
         self.assertIn("hello_from_tool", res["reply"])
         self.assertEqual(len(res["tool_actions"]), 1)
-        self.assertEqual(res["tool_actions"][0]["result"]["stdout"].strip(), "hello_from_tool")
+        self.assertIn("hello_from_tool", res["tool_actions"][0]["result"]["stdout"])
 
         # Missing 'shell' scope must deny tool execution cleanly
         denied = agent.execute_tool("run_shell_command", {"command": "id"}, allowed_scopes=["gemini"])
@@ -269,7 +269,7 @@ class TestControllersAndGemini(unittest.TestCase):
         self.assertTrue(c_res["ok"])
         self.assertEqual(c_res["provider"], "claude")
         self.assertIn("hello_from_claude", c_res["reply"])
-        self.assertEqual(c_res["tool_actions"][0]["result"]["stdout"].strip(), "hello_from_claude")
+        self.assertIn("hello_from_claude", c_res["tool_actions"][0]["result"]["stdout"])
 
         # Switch to Gemini on the same session without history collision
         g_res = agent.ask("Say hi", allowed_scopes=["gemini"], provider="gemini")

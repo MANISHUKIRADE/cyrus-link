@@ -12,16 +12,22 @@ Stores everything locally in ~/.config/pixel-gemini-bridge/cyrus_brain.sqlite:
 
 from __future__ import annotations
 
+import base64
 import json
+import os
 import re
 import secrets
+import shutil
 import sqlite3
+import subprocess
 import threading
 import time
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
 def estimate_ai_cost_usd(
@@ -80,14 +86,90 @@ def _slug(text: str) -> str:
     return s[:80] or "unknown"
 
 
+class _BrainCipher:
+    """AES-256-GCM field cipher for encrypting personal memories & episodes at rest.
+
+    Uses the desktop Secret Service keyring (`secret-tool`) when available, with a
+    `chmod 0600` local keyfile fallback in `config_dir/brain.key`.
+    """
+
+    PREFIX = "enc1:"
+
+    def __init__(self, config_dir: Path) -> None:
+        self.config_dir = config_dir
+        self._key = self._load_or_create_key()
+        self._aead = AESGCM(self._key)
+
+    def _load_or_create_key(self) -> bytes:
+        # 1. Try desktop Secret Service keyring when secret-tool is available and unlocked
+        if shutil.which("secret-tool"):
+            try:
+                p = subprocess.run(
+                    ["secret-tool", "lookup", "service", "cyrus-link", "key", "brain_db_key"],
+                    capture_output=True,
+                    text=True,
+                    timeout=2.0,
+                    check=False,
+                )
+                if p.returncode == 0 and p.stdout.strip():
+                    raw = base64.urlsafe_b64decode(p.stdout.strip().encode("ascii"))
+                    if len(raw) == 32:
+                        return raw
+            except Exception:
+                pass
+        # 2. Local chmod 0600 keyfile in config_dir
+        self.config_dir.mkdir(parents=True, exist_ok=True)
+        key_path = self.config_dir / "brain.key"
+        if key_path.is_file():
+            try:
+                raw = base64.urlsafe_b64decode(key_path.read_text(encoding="utf-8").strip().encode("ascii"))
+                if len(raw) == 32:
+                    return raw
+            except Exception:
+                pass
+        key = secrets.token_bytes(32)
+        encoded = base64.urlsafe_b64encode(key).decode("ascii")
+        tmp = key_path.with_suffix(".tmp")
+        tmp.write_text(encoded, encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, key_path)
+        return key
+
+    def encrypt(self, plaintext: str) -> str:
+        if not plaintext or plaintext.startswith(self.PREFIX):
+            return plaintext
+        nonce = secrets.token_bytes(12)
+        ct = self._aead.encrypt(nonce, plaintext.encode("utf-8"), None)
+        return self.PREFIX + base64.urlsafe_b64encode(nonce + ct).decode("ascii")
+
+    def decrypt(self, value: str) -> str:
+        if not value or not value.startswith(self.PREFIX):
+            return value
+        try:
+            blob = base64.urlsafe_b64decode(value[len(self.PREFIX):].encode("ascii"))
+            nonce, ct = blob[:12], blob[12:]
+            return self._aead.decrypt(nonce, ct, None).decode("utf-8")
+        except Exception:
+            return ""
+
+
 class CyrusBrainStore:
-    """SQLite-backed long-term memory, knowledge graph, TTL cache, and execution harness."""
+    """SQLite-backed long-term memory (encrypted at rest), knowledge graph, TTL cache, and execution harness."""
 
     def __init__(self, config_dir: Path):
         self.config_dir = config_dir
         self.db_path = config_dir / "cyrus_brain.sqlite"
+        self._cipher = _BrainCipher(config_dir)
         self._lock = threading.Lock()
         self._init_db()
+        try:
+            if self.db_path.is_file():
+                os.chmod(self.db_path, 0o600)
+        except OSError:
+            pass
 
     def _connect(self) -> sqlite3.Connection:
         self.config_dir.mkdir(parents=True, exist_ok=True)
@@ -231,14 +313,15 @@ class CyrusBrainStore:
         clean_key = key.strip().lower()[:100]
         clean_val = value.strip()[:800]
         now = int(time.time())
+        enc_val = self._cipher.encrypt(clean_val)
         with self._lock, self._connect() as conn:
             conn.execute(
                 "INSERT INTO memories(key, value, category, updated_at) VALUES (?, ?, ?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value, category=excluded.category, updated_at=excluded.updated_at",
-                (clean_key, clean_val, category[:40], now),
+                (clean_key, enc_val, category[:40], now),
             )
-        # Mirror into the knowledge graph so graph queries find flat preferences too
-        if clean_key and clean_val:
+        # Mirror non-sensitive preferences into the knowledge graph (never mirror personal/private/secret values in plaintext!)
+        if clean_key and clean_val and category.strip().lower() not in ("personal", "private", "secret", "credential"):
             try:
                 self.graph_upsert_fact(
                     subject="Sirus",
@@ -255,20 +338,22 @@ class CyrusBrainStore:
     def recall(self, query: str = "", limit: int = 30) -> list[dict[str, Any]]:
         q = query.strip().lower()
         with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT key, value, category, updated_at FROM memories ORDER BY updated_at DESC LIMIT ?",
+                (max(limit * 4, 100) if q else limit,),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            item["value"] = self._cipher.decrypt(str(item.get("value") or ""))
             if q:
-                like = f"%{q}%"
-                rows = conn.execute(
-                    "SELECT key, value, category, updated_at FROM memories "
-                    "WHERE lower(key) LIKE ? OR lower(value) LIKE ? OR lower(category) LIKE ? "
-                    "ORDER BY updated_at DESC LIMIT ?",
-                    (like, like, like, limit),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT key, value, category, updated_at FROM memories ORDER BY updated_at DESC LIMIT ?",
-                    (limit,),
-                ).fetchall()
-        return [dict(r) for r in rows]
+                hay = f"{item['key']} {item['value']} {item['category']}".lower()
+                if q not in hay:
+                    continue
+            out.append(item)
+            if len(out) >= limit:
+                break
+        return out
 
     def forget(self, key: str) -> bool:
         with self._lock, self._connect() as conn:
@@ -556,11 +641,13 @@ class CyrusBrainStore:
         if not u or not r:
             return
         now = int(time.time())
+        enc_u = self._cipher.encrypt(u)
+        enc_r = self._cipher.encrypt(r)
         with self._lock, self._connect() as conn:
             conn.execute(
                 "INSERT INTO conversation_episodes(ts, channel, user_text, reply_text, tools_json) "
                 "VALUES (?, ?, ?, ?, ?)",
-                (now, (channel or "chat")[:32], u, r, json.dumps(tools or [])),
+                (now, (channel or "chat")[:32], enc_u, enc_r, json.dumps(tools or [])),
             )
             conn.execute(
                 "DELETE FROM conversation_episodes WHERE id NOT IN "
@@ -577,7 +664,13 @@ class CyrusBrainStore:
                 (cutoff, max(1, min(20, int(limit)))),
             ).fetchall()
         # Return chronologically (oldest -> newest) so the LLM reads the natural flow
-        return [dict(r) for r in reversed(rows)]
+        out: list[dict[str, Any]] = []
+        for r in reversed(rows):
+            item = dict(r)
+            item["user_text"] = self._cipher.decrypt(str(item.get("user_text") or ""))
+            item["reply_text"] = self._cipher.decrypt(str(item.get("reply_text") or ""))
+            out.append(item)
+        return out
 
     def auto_extract_graph_facts(self, user_text: str) -> list[dict[str, Any]]:
         """Lightweight automatic fact/entity extraction so Cyrus builds its graph even without explicit tool calls."""

@@ -591,9 +591,54 @@ def is_tts_active_or_recent(cfg_dir: Path, cooldown_sec: float = 0.75) -> bool:
         return False
 
 
+def _find_piper_model(config_dir: Path, voice_hint: str = "") -> Path | None:
+    """Locate a local Piper ONNX voice model if installed (100% offline)."""
+    search_dirs = [
+        config_dir / "voices",
+        Path.home() / ".local" / "share" / "piper",
+        Path("/usr/share/piper-voices"),
+    ]
+    candidates: list[Path] = []
+    for d in search_dirs:
+        if d.is_dir():
+            candidates.extend(sorted(d.glob("*.onnx")))
+    if not candidates:
+        return None
+    hint = (voice_hint or "").lower()
+    if hint:
+        for c in candidates:
+            if hint in c.stem.lower():
+                return c
+    return candidates[0]
+
+
+def _speak_piper_tts(text: str, config_dir: Path, voice_hint: str = "") -> bool:
+    """Synthesize speech 100% offline using local Piper neural TTS if installed."""
+    piper_bin = shutil.which("piper") or shutil.which("piper-tts")
+    if not piper_bin:
+        return False
+    model_path = _find_piper_model(config_dir, voice_hint)
+    if not model_path:
+        return False
+    try:
+        proc = subprocess.run(
+            [piper_bin, "--model", str(model_path), "--output-raw"],
+            input=text.encode("utf-8"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=25,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout:
+            return _play_raw_pcm(proc.stdout, sample_rate=22050)
+    except Exception:
+        pass
+    return False
+
+
 def speak_text(
     text: str,
-    tts_engine: str = "auto",
+    tts_engine: str = "piper",
     tts_voice: str = "en-IN-Chirp3-HD-Charon",
     gemini_api_key: str | None = None,
     google_cloud_api_key: str | None = None,
@@ -601,14 +646,15 @@ def speak_text(
     gcp_project_id: str = "",
     monthly_budget_usd: float | None = None,
 ) -> str:
-    """Speak text aloud using Chirp 3: HD -> Gemini TTS -> Free Edge Neural -> spd-say.
+    """Speak text aloud. Offline-first by default (Piper -> spd-say -> espeak-ng).
+    Cloud TTS engines (google_cloud_tts, gemini_tts, edge_tts) are strictly opt-in.
     Serialized across all processes via flock + state file so voices never overlap or trigger the mic."""
     clean = _clean_for_speech(text)
     if not clean:
         return "none"
 
     g_key = gemini_api_key if gemini_api_key is not None else os.environ.get("GEMINI_API_KEY", "")
-    eng = (tts_engine or "auto").lower()
+    eng = (tts_engine or "piper").lower()
     cfg_dir = config_dir or (Path.home() / ".config/pixel-gemini-bridge")
     cfg_dir.mkdir(parents=True, exist_ok=True)
 
@@ -623,8 +669,8 @@ def speak_text(
 
     _set_tts_state(cfg_dir, True)
     try:
-        # 1. Google Cloud Chirp 3: HD (1M free chars/mo + hard monthly budget guard!)
-        if eng in ("auto", "google_cloud_tts"):
+        # 1. Opt-in cloud TTS engines ONLY when explicitly selected
+        if eng == "google_cloud_tts":
             gcp = GoogleCloudVoiceClient(cfg_dir)
             if gcp.auth_info()["tts_ready"]:
                 pcm, rate, err = gcp.synthesize_chirp3_hd(
@@ -636,19 +682,23 @@ def speak_text(
                 if pcm and _play_raw_pcm(pcm, sample_rate=rate):
                     return "google_cloud_chirp3_hd"
                 if err and err != "google_cloud_not_configured":
-                    print(f"[Cloud TTS fallback: {err}]", flush=True)
+                    print(f"[Cloud TTS fallback -> local: {err}]", flush=True)
 
-        # 2. Gemini Neural TTS (if GEMINI_API_KEY set)
-        if eng in ("auto", "gemini_tts") and g_key:
+        if eng == "gemini_tts" and g_key:
             gem_voice = tts_voice if "-" not in tts_voice else "Aoede"
             if _speak_gemini_tts(clean, g_key, gem_voice):
                 return "gemini_tts"
 
-        # 3. Free Neural Human Voice (edge-tts — zero API key, zero cost!)
-        if eng in ("auto", "edge_tts", "google_cloud_tts", "gemini_tts"):
+        if eng == "edge_tts":
             if _speak_edge_tts(clean, tts_voice):
                 return "edge_tts"
 
+        # 2. Offline-first local neural TTS (Piper)
+        if eng in ("piper", "local", "auto", "google_cloud_tts", "gemini_tts", "edge_tts"):
+            if _speak_piper_tts(clean, cfg_dir, tts_voice):
+                return "piper_local"
+
+        # 3. Local system TTS fallbacks (100% offline)
         if shutil.which("spd-say"):
             subprocess.run(
                 ["spd-say", "-w", "-r", "-5", clean],
@@ -1139,6 +1189,28 @@ class DaemonAgentProxy:
             return {"ok": False, "reply": f"Could not reach Cyrus daemon: {exc}", "tool_actions": []}
 
 
+def verify_owner_before_cloud(
+    pcm: bytes,
+    cur_cfg: dict[str, Any],
+    vp_store: VoiceprintStore,
+    py_bin: str | None = None,
+) -> tuple[bool, list[float] | None, float]:
+    """Verify the owner's voiceprint locally BEFORE any audio is allowed to touch a cloud STT API.
+
+    Returns `(allowed, embedding, score)`. If no voiceprint is enrolled or voiceprint
+    verification is disabled, returns `(True, None, 1.0)`.
+    """
+    if not cur_cfg.get("voiceprint_enabled", True) or not vp_store.status().get("enrolled"):
+        return True, None, 1.0
+    emb = extract_voiceprint_from_pcm(pcm, py_bin, SAMPLE_RATE) if py_bin else None
+    if emb is None:
+        # Cannot verify owner locally -> fail closed before uploading raw voice to cloud!
+        return False, None, 0.0
+    threshold = float(cur_cfg.get("voiceprint_threshold", 0.78))
+    ok, score = vp_store.verify(emb, threshold=threshold)
+    return ok, emb, score
+
+
 def run_voice_loop(
     agent: Any,
     system_ctrl: SystemController,
@@ -1181,11 +1253,22 @@ def run_voice_loop(
         pcm: bytes, cur_cfg: dict[str, Any], use_cloud: bool = False
     ) -> tuple[str, str, dict[str, Any]]:
         load_env_file(store.env_path)
-        stt_eng = cur_cfg.get("stt_engine", "cloud_chirp3_hybrid")
+        stt_eng = cur_cfg.get("stt_engine", "whisper_local")
         cap = float(cur_cfg.get("monthly_budget_usd", 8.50))
 
-        # Google Cloud STT V2 (chirp_3, en-IN) — strictly gated by local VAD + hard $10/mo cap!
+        # Opt-in cloud STT ONLY — strictly verify owner voiceprint locally BEFORE any audio leaves the machine!
         cloud_wanted = stt_eng == "cloud_chirp3_always" or (stt_eng == "cloud_chirp3_hybrid" and use_cloud)
+        gemini_wanted = stt_eng == "gemini_audio" and bool(os.environ.get("GEMINI_API_KEY", ""))
+        pre_emb: list[float] | None = None
+        if cloud_wanted or gemini_wanted:
+            owner_ok, pre_emb, vp_score = verify_owner_before_cloud(pcm, cur_cfg, vp_store, py_bin)
+            if not owner_ok:
+                print(
+                    f"[Privacy guard] Blocked cloud STT upload: speaker not verified locally (score={vp_score:.2f})",
+                    flush=True,
+                )
+                return "", "voiceprint_blocked_cloud", {"embedding": pre_emb, "score": vp_score}
+
         if cloud_wanted and time.time() >= cloud_stt_block["until"] and gcp_voice.auth_info()["stt_v2_ready"]:
             centered = remove_dc_offset(pcm)
             txt, err = gcp_voice.recognize_chirp3(
@@ -1197,8 +1280,8 @@ def run_voice_loop(
                 free_tier_only=bool(cur_cfg.get("stt_free_tier_only", True)),
             )
             if txt:
-                emb = extract_voiceprint_from_pcm(pcm, py_bin, SAMPLE_RATE) if py_bin else None
-                return txt, "chirp_3", {"embedding": emb}
+                emb = pre_emb if pre_emb is not None else (extract_voiceprint_from_pcm(pcm, py_bin, SAMPLE_RATE) if py_bin else None)
+                return txt, "chirp_3", {"embedding": emb, "cloud_stt": True}
             if err and err != "google_cloud_not_configured":
                 if err == "stt_free_tier_exhausted":
                     cloud_stt_block["until"] = time.time() + 3600
@@ -1217,11 +1300,11 @@ def run_voice_loop(
                     print(f"[Chirp 3 STT fallback -> local Whisper: {err[:160]}]", flush=True)
 
         g_key = os.environ.get("GEMINI_API_KEY", "")
-        if stt_eng == "gemini_audio" and g_key:
+        if gemini_wanted and g_key:
             text = transcribe_gemini_audio(pcm, g_key, cur_cfg.get("gemini_model", "gemini-2.5-flash"))
             if text:
-                emb = extract_voiceprint_from_pcm(pcm, py_bin, SAMPLE_RATE) if py_bin else None
-                return text, "gemini_audio", {"embedding": emb}
+                emb = pre_emb if pre_emb is not None else (extract_voiceprint_from_pcm(pcm, py_bin, SAMPLE_RATE) if py_bin else None)
+                return text, "gemini_audio", {"embedding": emb, "cloud_stt": True}
 
         # Keep prompt ultra-short (wake phrase only) so Whisper NEVER echoes a list of commands on silence!
         wake_title = (cur_cfg.get("wake_word") or active_wake).title()
