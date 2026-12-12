@@ -402,25 +402,31 @@
             <div class="form-grid">
               <label class="field field-full"><span>Speaking voice engine</span>
                 <select id="cfg-tts-engine">
-                  <option value="auto">Auto (Chirp 3 HD, then free fallbacks)</option>
-                  <option value="google_cloud_tts">Google Chirp 3 HD</option>
-                  <option value="edge_tts">Free neural voice</option>
-                  <option value="gemini_tts">Gemini voice</option>
-                  <option value="spd_say">Offline basic voice</option>
+                  <option value="kokoro">Kokoro-82M (Offline GPU 24kHz · Default)</option>
+                  <option value="piper">Piper (Offline local neural)</option>
+                  <option value="spd_say">Offline basic voice (spd-say)</option>
+                  <option value="google_cloud_tts">Google Chirp 3 HD (opt-in cloud)</option>
+                  <option value="edge_tts">Edge neural voice (opt-in cloud)</option>
+                  <option value="gemini_tts">Gemini voice (opt-in cloud)</option>
                 </select>
               </label>
               <label class="field field-full"><span>Voice</span>
                 <select id="cfg-tts-voice">
-                  <option value="en-IN-Chirp3-HD-Charon">Charon · Indian male (HD)</option>
-                  <option value="en-IN-Chirp3-HD-Aoede">Aoede · Indian female (HD)</option>
-                  <option value="en-IN-Chirp3-HD-Puck">Puck · lively male (HD)</option>
-                  <option value="en-IN-Chirp3-HD-Kore">Kore · friendly female (HD)</option>
-                  <option value="en-US-Chirp3-HD-Charon">Charon · US male (HD)</option>
-                  <option value="en-US-Chirp3-HD-Aoede">Aoede · US female (HD)</option>
-                  <option value="en-US-AndrewMultilingualNeural">Andrew · warm male (free)</option>
-                  <option value="en-IN-PrabhatNeural">Prabhat · Indian male (free)</option>
-                  <option value="en-IN-NeerjaExpressiveNeural">Neerja · Indian female (free)</option>
-                  <option value="en-GB-RyanNeural">Ryan · British male (free)</option>
+                  <option value="am_michael">Michael · warm US male (Kokoro offline GPU)</option>
+                  <option value="am_fenrir">Fenrir · deep male (Kokoro offline GPU)</option>
+                  <option value="bm_george">George · British male (Kokoro offline GPU)</option>
+                  <option value="af_heart">Heart · warm female (Kokoro offline GPU)</option>
+                  <option value="af_bella">Bella · expressive female (Kokoro offline GPU)</option>
+                  <option value="en-IN-Chirp3-HD-Charon">Charon · Indian male (Cloud HD)</option>
+                  <option value="en-IN-Chirp3-HD-Aoede">Aoede · Indian female (Cloud HD)</option>
+                  <option value="en-IN-Chirp3-HD-Puck">Puck · lively male (Cloud HD)</option>
+                  <option value="en-IN-Chirp3-HD-Kore">Kore · friendly female (Cloud HD)</option>
+                  <option value="en-US-Chirp3-HD-Charon">Charon · US male (Cloud HD)</option>
+                  <option value="en-US-Chirp3-HD-Aoede">Aoede · US female (Cloud HD)</option>
+                  <option value="en-US-AndrewMultilingualNeural">Andrew · warm male (Edge cloud)</option>
+                  <option value="en-IN-PrabhatNeural">Prabhat · Indian male (Edge cloud)</option>
+                  <option value="en-IN-NeerjaExpressiveNeural">Neerja · Indian female (Edge cloud)</option>
+                  <option value="en-GB-RyanNeural">Ryan · British male (Edge cloud)</option>
                 </select>
               </label>
               <label class="field field-full"><span>Listening engine</span>
