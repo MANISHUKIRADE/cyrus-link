@@ -751,7 +751,7 @@ def run_hud_overlay(demo: bool = False) -> None:
             if visual:
                 self.set_visual(visual)
 
-            if _HAS_LAYER_SHELL and GtkLayerShell is not None:
+            if GtkLayerShell is not None:
                 GtkLayerShell.init_for_window(self)
                 GtkLayerShell.set_namespace(self, "cyrus-dock-pill")
                 GtkLayerShell.set_layer(self, GtkLayerShell.Layer.TOP)
