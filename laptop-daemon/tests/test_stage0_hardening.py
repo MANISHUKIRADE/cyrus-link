@@ -226,6 +226,50 @@ class TestStage0Hardening(unittest.TestCase):
             self.assertEqual(brain2.recall("771199")[0]["value"], legacy_secret)
             self.assertEqual(brain2.recent_episodes(limit=5)[0]["user_text"], legacy_ep)
 
+    def test_tightened_voiceprint_and_acoustic_liveness(self) -> None:
+        import math
+        import struct
+        from laptop_daemon.speaker_auth import check_live_voice_acoustics
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vp = VoiceprintStore(Path(tmp))
+            # Enroll 3 consistent owner samples + 1 noisy outlier
+            vp.add_sample([1.0, 0.0, 0.0, 0.0], owner="Manish")
+            vp.add_sample([0.99, 0.05, 0.0, 0.0], owner="Manish")
+            vp.add_sample([0.99, -0.05, 0.0, 0.0], owner="Manish")
+            vp.add_sample([0.4, 0.9, 0.0, 0.0], owner="Manish")
+
+            # Stranger matching only the noisy outlier must still be rejected by centroid+median floor
+            ok_stranger, _ = vp.verify([0.35, 0.93, 0.0, 0.0], threshold=0.78)
+            self.assertFalse(ok_stranger)
+            # Missing embedding fails closed
+            ok_none, score_none = vp.verify(None, threshold=0.78)
+            self.assertFalse(ok_none)
+            self.assertEqual(score_none, 0.0)
+            # Genuine owner passes cleanly
+            ok_owner, score_owner = vp.verify([0.99, 0.02, 0.0, 0.0], threshold=0.78)
+            self.assertTrue(ok_owner)
+            self.assertGreater(score_owner, 0.85)
+
+        # Constant synthetic 440 Hz sine wave (flat RMS, zero syllable modulation) -> rejected
+        flat_pcm = b"".join(
+            struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 16000)))
+            for i in range(16000)
+        )
+        live_flat, _ = check_live_voice_acoustics(flat_pcm, 16000)
+        self.assertFalse(live_flat)
+
+        # Modulated syllable-like bursts (live speech envelope) -> accepted
+        speech_pcm = b"".join(
+            struct.pack(
+                "<h",
+                int(10000 * (0.1 + 0.9 * max(0.0, math.sin(2 * math.pi * 3.0 * i / 16000))) * math.sin(2 * math.pi * 220 * i / 16000)),
+            )
+            for i in range(16000)
+        )
+        live_speech, _ = check_live_voice_acoustics(speech_pcm, 16000)
+        self.assertTrue(live_speech)
+
 
 if __name__ == "__main__":
     unittest.main()

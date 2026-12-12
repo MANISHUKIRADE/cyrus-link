@@ -192,7 +192,7 @@ def extract_voiceprint_from_pcm(pcm_bytes: bytes, python_bin: str, sample_rate: 
 class VoiceprintStore:
     """Stores owner voiceprint embeddings and verifies incoming speakers."""
 
-    MAX_SAMPLES = 8
+    MAX_SAMPLES = 12
 
     def __init__(self, config_dir: Path):
         self.config_dir = config_dir
@@ -273,7 +273,10 @@ class VoiceprintStore:
 
     def verify(self, embedding: list[float] | None, threshold: float = 0.80) -> tuple[bool, float]:
         """
-        Verify whether an embedding matches the enrolled owner.
+        Verify whether an embedding matches the enrolled owner using multi-criteria scoring:
+        - Weighted blend: 60% centroid + 25% median sample + 15% best sample
+        - Strict centroid floor (`centroid_sim >= threshold - 0.03`) so one noisy sample
+          can never accept a different speaker.
         Returns (accepted, similarity_score).
         If no voiceprint is enrolled yet, returns (True, 1.0) so voice still works until enrolled.
         """
@@ -285,6 +288,59 @@ class VoiceprintStore:
         if not embedding or len(embedding) != len(centroid):
             return False, 0.0
         c_sim = cosine_similarity(embedding, centroid)
-        best_sim = max(cosine_similarity(embedding, s) for s in samples)
-        score = round(0.65 * c_sim + 0.35 * best_sim, 4)
-        return score >= float(threshold), score
+        sims = sorted(cosine_similarity(embedding, s) for s in samples)
+        best_sim = sims[-1]
+        median_sim = sims[len(sims) // 2]
+        score = round(0.60 * c_sim + 0.25 * median_sim + 0.15 * best_sim, 4)
+        thr = float(threshold)
+        accepted = (score >= thr) and (c_sim >= thr - 0.03)
+        return accepted, score
+
+
+def check_live_voice_acoustics(pcm_bytes: bytes, sample_rate: int = 16000) -> tuple[bool, dict[str, float]]:
+    """Lightweight acoustic liveness / anti-replay heuristic on 16-bit mono PCM.
+
+    Rejects:
+    - Dead/constant synthetic tones or heavily compressed flat broadcast/TV audio
+      (ultra-low frame-to-frame RMS modulation variance)
+    - Severely clipped speaker-playback distortion (>18% samples near full scale)
+    Returns `(is_live, metrics)`.
+    """
+    if not pcm_bytes or len(pcm_bytes) < int(sample_rate * 2 * 0.35):
+        return True, {"reason": 0.0}
+    import array
+
+    arr = array.array("h")
+    arr.frombytes(pcm_bytes[: (len(pcm_bytes) // 2) * 2])
+    n = len(arr)
+    if n < 1600:
+        return True, {"reason": 0.0}
+
+    # 1. Clipping ratio (loud speaker replay held near mic often clips heavily)
+    clipped = sum(1 for x in arr if abs(x) >= 32000)
+    clip_ratio = clipped / float(n)
+
+    # 2. Frame-to-frame RMS modulation (40 ms frames): live human speech has crisp syllable
+    # peaks & micro-pauses; constant tones / heavily compressed TV beds have flat RMS.
+    frame_len = max(160, int(sample_rate * 0.04))
+    frame_rms: list[float] = []
+    for i in range(0, n - frame_len + 1, frame_len):
+        chunk = arr[i : i + frame_len]
+        mean = sum(chunk) / float(frame_len)
+        rms = math.sqrt(sum((x - mean) ** 2 for x in chunk) / float(frame_len))
+        frame_rms.append(rms)
+
+    if len(frame_rms) < 5:
+        return True, {"clip_ratio": round(clip_ratio, 4), "rms_cv": 1.0}
+
+    avg_rms = sum(frame_rms) / float(len(frame_rms))
+    if avg_rms < 1e-3:
+        return False, {"clip_ratio": round(clip_ratio, 4), "rms_cv": 0.0}
+    std_rms = math.sqrt(sum((r - avg_rms) ** 2 for r in frame_rms) / float(len(frame_rms)))
+    rms_cv = std_rms / avg_rms  # coefficient of variation
+
+    is_live = (clip_ratio <= 0.18) and (rms_cv >= 0.12)
+    return is_live, {
+        "clip_ratio": round(clip_ratio, 4),
+        "rms_cv": round(rms_cv, 4),
+    }

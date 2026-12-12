@@ -39,7 +39,12 @@ from .controllers import SystemController
 from .gemini_agent import GeminiLaptopAgent
 from .google_cloud_voice import GoogleCloudVoiceClient
 from .hud_overlay import publish_hud_state
-from .speaker_auth import VOICEPRINT_EXTRACTOR_CODE, VoiceprintStore, extract_voiceprint_from_pcm
+from .speaker_auth import (
+    VOICEPRINT_EXTRACTOR_CODE,
+    VoiceprintStore,
+    check_live_voice_acoustics,
+    extract_voiceprint_from_pcm,
+)
 from .tls import load_env_file
 
 SAMPLE_RATE = 16000
@@ -1561,13 +1566,24 @@ def run_voice_loop(
 
             cur_wake = cur_cfg.get("wake_word") or active_wake
             has_wake_phrase = extract_wake_command(transcript, cur_wake)[0]
-            # 2. Owner Voice Recognition: verify speaker voiceprint & ignore other voices!
-            # Short 2-word wake phrases ("Hey Cyrus", ~0.8s) naturally score ~0.06-0.08 lower than full sentences,
-            # so use a slightly gentler threshold when the wake phrase is explicitly spoken, and strict vp_thr otherwise.
+            # 2. Owner Voice Recognition (tightened): acoustic liveness + strict multi-criteria voiceprint!
             vp_enrolled = vp_store.status()["enrolled"]
             if cur_cfg.get("voiceprint_enabled", True) and vp_enrolled:
-                vp_thr = float(cur_cfg.get("voiceprint_threshold", 0.74))
-                eff_thr = max(0.68, round(vp_thr - 0.06, 2)) if (has_wake_phrase or in_followup) else vp_thr
+                live_ok, live_metrics = check_live_voice_acoustics(pcm_copy, SAMPLE_RATE)
+                if not live_ok:
+                    print(
+                        f"[Replay/non-live audio ignored: {live_metrics}] {transcript[:80]}",
+                        flush=True,
+                    )
+                    continue
+                vp_thr = float(cur_cfg.get("voiceprint_threshold", 0.78))
+                dur_sec = len(pcm_copy) / float(SAMPLE_RATE * 2)
+                # Full strict threshold during follow-up & normal sentences; tiny -0.03 margin ONLY on short (<1.3s) wake phrases
+                eff_thr = (
+                    max(0.74, round(vp_thr - 0.03, 2))
+                    if (has_wake_phrase and not in_followup and dur_sec < 1.3)
+                    else vp_thr
+                )
                 ok_speaker, sim = vp_store.verify(meta.get("embedding"), threshold=eff_thr)
                 if not ok_speaker:
                     print(
@@ -1575,7 +1591,7 @@ def run_voice_loop(
                         flush=True,
                     )
                     continue
-                print(f"[STT:{used_stt} | owner sim={sim:.2f}] {transcript}", flush=True)
+                print(f"[STT:{used_stt} | owner sim={sim:.2f} >= {eff_thr:.2f}] {transcript}", flush=True)
             else:
                 print(f"[STT:{used_stt}] {transcript}", flush=True)
 
