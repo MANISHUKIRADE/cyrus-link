@@ -1373,18 +1373,50 @@ function wireUI() {
   if ($("cfg-vp-thr")) {
     $("cfg-vp-thr").addEventListener("input", (e) => { $("cfg-vp-thr-val").textContent = Number(e.target.value).toFixed(2); });
   }
+  const VP_PHRASES = [
+    "Hey Cyrus, check my system status and open Google Chrome.",
+    "Hey Cyrus, check my Docker containers and show listening ports.",
+    "Hey Cyrus, mera Chrome open karo aur screen pe kya hai batao.",
+    "Hey Cyrus, lower the volume slightly and check my battery level.",
+    "Hey Cyrus, git status check karo aur latest logs dikhao.",
+    "Good morning Cyrus, give me a quick summary of my laptop.",
+  ];
+  let vpPhraseIdx = 0;
+  function renderVpPhrase() {
+    const el = $("vp-prompt-text");
+    if (el) el.textContent = `“${VP_PHRASES[vpPhraseIdx % VP_PHRASES.length]}”`;
+  }
+  renderVpPhrase();
+  if ($("btn-vp-next-phrase")) {
+    $("btn-vp-next-phrase").onclick = () => {
+      vpPhraseIdx = (vpPhraseIdx + 1) % VP_PHRASES.length;
+      renderVpPhrase();
+    };
+  }
   if ($("btn-vp-enroll")) {
     $("btn-vp-enroll").onclick = async () => {
       if (!IS_LOCALHOST) { $("vp-status").textContent = "Enroll from the laptop UI (localhost:8764)."; return; }
       $("btn-vp-enroll").disabled = true;
-      $("vp-status").textContent = "Listening for 4 seconds… Speak normally now.";
+      let secLeft = 4;
+      $("vp-status").textContent = `Recording (${secLeft}s)… Read the phrase above aloud now.`;
+      const timer = setInterval(() => {
+        secLeft -= 1;
+        if (secLeft > 0) $("vp-status").textContent = `Recording (${secLeft}s)… Read the phrase above aloud now.`;
+        else $("vp-status").textContent = "Processing voiceprint…";
+      }, 1000);
       try {
         const res = await localApi("/api/local/voiceprint", { action: "enroll", seconds: 4.0, owner: USER_NAME });
-        $("vp-status").textContent = res.ok
-          ? `Saved sample #${res.sample_count}. Record 2–3 samples for strongest accuracy.`
-          : (res.error || "Enrollment failed.");
+        clearInterval(timer);
+        if (res.ok) {
+          vpPhraseIdx = (vpPhraseIdx + 1) % VP_PHRASES.length;
+          renderVpPhrase();
+          $("vp-status").textContent = `Saved sample #${res.sample_count}. Read the next phrase for even stronger accuracy.`;
+        } else {
+          $("vp-status").textContent = res.error || "Enrollment failed.";
+        }
         await loadSettingsUI();
       } catch (e) {
+        clearInterval(timer);
         $("vp-status").textContent = `Enrollment error: ${e.message}`;
       } finally {
         $("btn-vp-enroll").disabled = false;

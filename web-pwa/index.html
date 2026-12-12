@@ -482,6 +482,13 @@
               <div class="slider-top"><span>Match strictness</span><strong id="cfg-vp-thr-val">0.72</strong></div>
               <input id="cfg-vp-thr" type="range" min="0.60" max="0.92" step="0.01" value="0.72" />
             </div>
+            <div id="vp-prompt-box" style="background:rgba(167,139,250,0.08);border:1px solid rgba(167,139,250,0.28);border-radius:12px;padding:10px 12px;margin:8px 0 10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <span style="font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--violet-2,#a78bfa);font-weight:600;">Read aloud while recording</span>
+                <button id="btn-vp-next-phrase" type="button" class="text-btn" style="font-size:11px;padding:0;">Next phrase ↻</button>
+              </div>
+              <p id="vp-prompt-text" style="margin:0;font-size:14px;font-weight:500;line-height:1.4;color:var(--text,#f3f1fb);">“Hey Cyrus, check my system status and open Google Chrome.”</p>
+            </div>
             <div class="btn-row">
               <button id="btn-vp-enroll" type="button" class="btn btn-primary">Record 4s sample</button>
               <button id="btn-vp-clear" type="button" class="btn">Reset</button>
