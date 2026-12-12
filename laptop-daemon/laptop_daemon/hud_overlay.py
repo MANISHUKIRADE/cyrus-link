@@ -751,15 +751,15 @@ def run_hud_overlay(demo: bool = False) -> None:
             if visual:
                 self.set_visual(visual)
 
-            if GtkLayerShell is not None:
-                GtkLayerShell.init_for_window(self)
-                GtkLayerShell.set_namespace(self, "cyrus-dock-pill")
-                GtkLayerShell.set_layer(self, GtkLayerShell.Layer.TOP)
-                GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.NONE)
-                GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.RIGHT, True)
-                GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.BOTTOM, True)
-                GtkLayerShell.set_margin(self, GtkLayerShell.Edge.RIGHT, 14)
-                GtkLayerShell.set_margin(self, GtkLayerShell.Edge.BOTTOM, 84)
+            if layer_shell is not None:
+                layer_shell.init_for_window(self)
+                layer_shell.set_namespace(self, "cyrus-dock-pill")
+                layer_shell.set_layer(self, layer_shell.Layer.TOP)
+                layer_shell.set_keyboard_mode(self, layer_shell.KeyboardMode.NONE)
+                layer_shell.set_anchor(self, layer_shell.Edge.RIGHT, True)
+                layer_shell.set_anchor(self, layer_shell.Edge.BOTTOM, True)
+                layer_shell.set_margin(self, layer_shell.Edge.RIGHT, 14)
+                layer_shell.set_margin(self, layer_shell.Edge.BOTTOM, 84)
 
             btn = Gtk.Button(label="C")
             btn.set_tooltip_text("Click to open Cyrus HUD")
