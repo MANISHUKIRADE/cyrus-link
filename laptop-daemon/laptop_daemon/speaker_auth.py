@@ -23,10 +23,10 @@ from typing import Any
 # Python snippet run inside hindi-dub-env (which has numpy + librosa) for one-shot enrollment
 VOICEPRINT_EXTRACTOR_CODE = r"""
 import json, os, sys, warnings, wave
-from pathlib import Path
 warnings.filterwarnings("ignore")
 import numpy as np
 import librosa
+from pathlib import Path
 try:
     import torch as _torch
     from speechbrain.inference.speaker import EncoderClassifier as _EcapaClassifier
