@@ -616,6 +616,11 @@ def _speak_piper_tts(text: str, config_dir: Path, voice_hint: str = "") -> bool:
     """Synthesize speech 100% offline using local Piper neural TTS if installed."""
     piper_bin = shutil.which("piper") or shutil.which("piper-tts")
     if not piper_bin:
+        for cand in (Path.home() / ".local/bin/piper", Path.home() / ".local/bin/piper-tts"):
+            if cand.is_file() and os.access(cand, os.X_OK):
+                piper_bin = str(cand)
+                break
+    if not piper_bin:
         return False
     model_path = _find_piper_model(config_dir, voice_hint)
     if not model_path:
@@ -1555,6 +1560,7 @@ def run_voice_loop(
             ):
                 cloud_txt, cloud_src, _ = _transcribe(pcm_copy, cur_cfg, use_cloud=True)
                 if cloud_src == "chirp_3" and cloud_txt:
+                    used_stt = "chirp_3"
                     print(f"[STT:chirp_3 refined] {cloud_txt}", flush=True)
                     _, refined_cmd = extract_wake_command(cloud_txt, cur_wake)
                     cmd = refined_cmd or cloud_txt
@@ -1614,10 +1620,11 @@ def run_voice_loop(
                 continue
 
             print(f"You > {cmd}", flush=True)
+            stt_badge = " · [Cloud STT]" if used_stt in ("chirp_3", "gemini_audio") else ""
             publish_hud_state(
                 "thinking",
                 assistant_name=cur_name,
-                subtitle="Analyzing & running tools...",
+                subtitle=f"Analyzing & running tools...{stt_badge}",
                 user_text=cmd,
                 provider=agent.resolve_provider(cur_prov),
                 audio_level=0.55,

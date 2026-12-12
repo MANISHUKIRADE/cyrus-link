@@ -29,6 +29,8 @@ from typing import Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from .policy import PENDING_REQUEST_TTL_SECONDS
+
 
 def estimate_ai_cost_usd(
     provider: str,
@@ -306,7 +308,34 @@ class CyrusBrainStore:
                 CREATE INDEX IF NOT EXISTS idx_rl_policies_score ON rl_policies(q_score DESC);
                 """
             )
+            # Schema migration: ensure permission_grants has expires_at for expiring grants
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(permission_grants)").fetchall()}
+            if "expires_at" not in cols:
+                conn.execute("ALTER TABLE permission_grants ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0")
+            self._migrate_encrypt_plaintext(conn)
         self.backfill_graph_if_empty()
+
+    def _migrate_encrypt_plaintext(self, conn: sqlite3.Connection) -> None:
+        """Idempotently encrypt any legacy plaintext rows in memories & conversation_episodes."""
+        prefix = self._cipher.PREFIX
+        migrated = 0
+        for r in conn.execute("SELECT key, value FROM memories").fetchall():
+            val = str(r["value"] or "")
+            if val and not val.startswith(prefix):
+                conn.execute("UPDATE memories SET value = ? WHERE key = ?", (self._cipher.encrypt(val), r["key"]))
+                migrated += 1
+        for r in conn.execute("SELECT id, user_text, reply_text FROM conversation_episodes").fetchall():
+            u = str(r["user_text"] or "")
+            rep = str(r["reply_text"] or "")
+            if (u and not u.startswith(prefix)) or (rep and not rep.startswith(prefix)):
+                conn.execute(
+                    "UPDATE conversation_episodes SET user_text = ?, reply_text = ? WHERE id = ?",
+                    (self._cipher.encrypt(u), self._cipher.encrypt(rep), r["id"]),
+                )
+                migrated += 1
+        if migrated > 0:
+            conn.commit()
+            conn.execute("VACUUM")
 
     # --- Long-Term Key-Value Memory (synced into Knowledge Graph too!) ---
     def remember(self, key: str, value: str, category: str = "general") -> dict[str, Any]:
@@ -977,11 +1006,18 @@ class CyrusBrainStore:
     # --- Action-First Permission Requests & Grants ---
     def is_permission_granted(self, permission: str) -> bool:
         perm = _slug(permission)
+        now = int(time.time())
         with self._lock, self._connect() as conn:
             row = conn.execute(
-                "SELECT mode FROM permission_grants WHERE permission = ?", (perm,)
+                "SELECT mode, expires_at FROM permission_grants WHERE permission = ?", (perm,)
             ).fetchone()
-            return bool(row and row["mode"] == "always")
+            if not row:
+                return False
+            exp = int(row["expires_at"] or 0)
+            if exp > 0 and exp <= now:
+                conn.execute("DELETE FROM permission_grants WHERE permission = ?", (perm,))
+                return False
+            return row["mode"] in ("always", "timed")
 
     def create_permission_request(
         self,
@@ -1075,6 +1111,7 @@ class CyrusBrainStore:
         decision: str,
         remember_always: bool = False,
         result: dict[str, Any] | None = None,
+        ttl_seconds: int = 0,
     ) -> dict[str, Any]:
         req = self.get_permission_request(req_id)
         if not req:
@@ -1088,9 +1125,16 @@ class CyrusBrainStore:
             )
             if decision == "approve" and remember_always:
                 conn.execute(
-                    "INSERT INTO permission_grants(permission, mode, granted_at) VALUES (?, 'always', ?) "
-                    "ON CONFLICT(permission) DO UPDATE SET mode='always', granted_at=excluded.granted_at",
+                    "INSERT INTO permission_grants(permission, mode, granted_at, expires_at) VALUES (?, 'always', ?, 0) "
+                    "ON CONFLICT(permission) DO UPDATE SET mode='always', granted_at=excluded.granted_at, expires_at=0",
                     (req["permission"], now),
+                )
+            elif decision == "approve" and ttl_seconds > 0:
+                exp = now + int(ttl_seconds)
+                conn.execute(
+                    "INSERT INTO permission_grants(permission, mode, granted_at, expires_at) VALUES (?, 'timed', ?, ?) "
+                    "ON CONFLICT(permission) DO UPDATE SET mode='timed', granted_at=excluded.granted_at, expires_at=excluded.expires_at",
+                    (req["permission"], now, exp),
                 )
         return {"ok": True, "id": req_id, "permission": req["permission"], "status": status, "result": result or {}}
 
@@ -1100,12 +1144,24 @@ class CyrusBrainStore:
             return cur.rowcount > 0
 
     def list_permissions(self) -> dict[str, Any]:
+        now = int(time.time())
+        stale_cutoff = now - PENDING_REQUEST_TTL_SECONDS
         with self._lock, self._connect() as conn:
+            # Automatically expire stale pending permission requests (prevents accidental late approvals)
+            conn.execute(
+                "UPDATE permission_requests SET status = 'expired' WHERE status = 'pending' AND ts < ?",
+                (stale_cutoff,),
+            )
+            # Prune expired timed grants
+            conn.execute(
+                "DELETE FROM permission_grants WHERE expires_at > 0 AND expires_at <= ?",
+                (now,),
+            )
             p_rows = conn.execute(
                 "SELECT * FROM permission_requests WHERE status = 'pending' ORDER BY ts DESC LIMIT 20"
             ).fetchall()
             g_rows = conn.execute(
-                "SELECT permission, mode, granted_at FROM permission_grants ORDER BY granted_at DESC"
+                "SELECT permission, mode, granted_at, expires_at FROM permission_grants ORDER BY granted_at DESC"
             ).fetchall()
         pending = [
             {

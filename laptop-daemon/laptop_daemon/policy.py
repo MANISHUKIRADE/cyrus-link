@@ -31,6 +31,15 @@ _RED_SHELL_PATTERNS = (
     re.compile(r"\bgit\s+(push\s+--force|reset\s+--hard|clean\s+-f)\b", re.I),
     re.compile(r">\s*/(etc|usr|bin|sbin|boot|sys|proc)/", re.I),
     re.compile(r"\b(eval|exec)\s+", re.I),
+    # Inline script / obfuscated execution & subshell bypasses
+    re.compile(r"\b(python3?|bash|sh|zsh|dash)\s+-c\b", re.I),
+    re.compile(r"\b(perl|ruby|node)\s+-e\b", re.I),
+    re.compile(r"\bbase64\b[^|]*\|\s*(sh|bash|zsh|python|perl|node)", re.I),
+    re.compile(r"\$\([^)]+\)|`[^`]+`"),
+    # Exfiltration, remote shell, and sensitive credential file access
+    re.compile(r"\b(nc|ncat|netcat|socat|ssh|scp|sftp|rsync)\b", re.I),
+    re.compile(r"\bcurl\b[^\n]*(\s-d\b|\s--data|\s-F\b|\s-T\b|\s-X\s*(POST|PUT|DELETE|PATCH))", re.I),
+    re.compile(r"(\.ssh/|/etc/shadow|/etc/sudoers|gcp_service_account\.json|brain\.key|identity\.json|local_token)", re.I),
 )
 
 _GREEN_SHELL_PREFIXES = (
@@ -69,6 +78,8 @@ HUMAN_APPROVAL_PHRASES = frozenset({
 
 # Default expiration for non-pinned human approvals (15 minutes)
 DEFAULT_GRANT_TTL_SECONDS = 900
+# Pending confirmation requests expire after 2 minutes so a casual "yes" later cannot approve a stale action
+PENDING_REQUEST_TTL_SECONDS = 120
 
 
 def classify_shell_risk(command: str) -> str:
