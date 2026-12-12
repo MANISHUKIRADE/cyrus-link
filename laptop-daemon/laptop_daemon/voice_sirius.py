@@ -596,6 +596,36 @@ def is_tts_active_or_recent(cfg_dir: Path, cooldown_sec: float = 0.75) -> bool:
         return False
 
 
+def _set_enrolling_state(cfg_dir: Path, enrolling: bool) -> None:
+    """Signal all Cyrus voice listeners to stay silent & discard mic audio during voiceprint enrollment."""
+    try:
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        state_path = cfg_dir / "voice_enrolling.state"
+        payload = {"enrolling": enrolling, "ts": time.time(), "pid": os.getpid()}
+        tmp = state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        os.replace(tmp, state_path)
+    except Exception:
+        pass
+
+
+def is_voice_enrolling(cfg_dir: Path, cooldown_sec: float = 1.5) -> bool:
+    """Return True if voiceprint enrollment is currently recording or just finished (< cooldown_sec)."""
+    try:
+        state_path = cfg_dir / "voice_enrolling.state"
+        if not state_path.is_file():
+            return False
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+        now = time.time()
+        ts = float(data.get("ts") or 0.0)
+        if data.get("enrolling"):
+            # Safety cap: ignore stale lock older than 20s if enrollment crashed
+            return (now - ts) < 20.0
+        return (now - ts) < cooldown_sec
+    except Exception:
+        return False
+
+
 _KOKORO_INSTANCE: Any = None
 _KOKORO_VOICES = {
     "am_michael", "am_fenrir", "am_adam", "am_echo", "am_eric", "am_liam", "am_onyx", "am_puck",
@@ -1102,6 +1132,7 @@ def record_and_enroll_voiceprint(
     if not py_bin:
         return {"ok": False, "error": "ML Python environment (librosa/numpy) not found"}
     src = detect_best_mic_source(mic_device)
+    _set_enrolling_state(config_dir, True)
     rec = _open_pcm_stream(src)
     try:
         assert rec.stdout is not None
@@ -1112,12 +1143,26 @@ def record_and_enroll_voiceprint(
             rec.wait(timeout=2.0)
         except Exception:
             rec.kill()
-    if pcm_ac_rms(pcm) < 60.0:
+        _set_enrolling_state(config_dir, False)
+    if pcm_ac_rms(pcm) < 100.0:
         return {"ok": False, "error": "Too quiet — speak clearly for 4 seconds while enrolling."}
+    live_ok, live_metrics = check_live_voice_acoustics(pcm, SAMPLE_RATE)
+    if not live_ok:
+        return {
+            "ok": False,
+            "error": f"Sample rejected (non-live or clipped audio: {live_metrics}). Speak naturally near the mic.",
+        }
     emb = extract_voiceprint_from_pcm(pcm, py_bin, sample_rate=SAMPLE_RATE)
     if not emb:
         return {"ok": False, "error": "Could not extract voiceprint — please try speaking a full sentence."}
     vp = VoiceprintStore(config_dir)
+    if vp.status().get("enrolled"):
+        same_owner, sim = vp.verify(emb, threshold=0.55)
+        if not same_owner:
+            return {
+                "ok": False,
+                "error": f"Sample didn't match your enrolled voice (sim={sim:.2f}). Speak clearly or click Reset to enroll a new owner.",
+            }
     return vp.add_sample(emb, owner=owner)
 
 
@@ -1469,12 +1514,16 @@ def run_voice_loop(
                 ac_noise_floor = _calibrate_ac_noise_floor(rec_proc.stdout)
                 continue
 
-            # Ignore mic audio while ANY Cyrus process (voice or proactive alert) is speaking aloud!
-            if is_tts_active_or_recent(store.config_dir, cooldown_sec=0.75):
+            # Ignore mic audio while ANY Cyrus process is speaking aloud OR recording a voiceprint sample!
+            if is_tts_active_or_recent(store.config_dir, cooldown_sec=0.75) or is_voice_enrolling(
+                store.config_dir, cooldown_sec=1.5
+            ):
                 if in_speech or speech_buf:
                     speech_buf.clear()
                     in_speech = False
                     silence_frames = 0
+                if is_voice_enrolling(store.config_dir, cooldown_sec=1.5):
+                    conversation_until = 0.0
                 pre_roll.clear()
                 continue
 
