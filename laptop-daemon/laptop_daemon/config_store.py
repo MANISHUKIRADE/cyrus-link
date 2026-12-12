@@ -89,7 +89,7 @@ class AssistantConfigStore:
             elif k == "vad_sensitivity":
                 cfg[k] = max(1.15, min(4.0, float(v)))
             elif k == "voiceprint_threshold":
-                cfg[k] = round(max(0.60, min(0.95, float(v))), 2)
+                cfg[k] = round(max(0.25, min(0.95, float(v))), 2)
             elif k == "monthly_budget_usd":
                 cfg[k] = round(max(0.50, min(10.0, float(v))), 2)
             elif k in ("speak_replies", "screen_share_enabled", "voiceprint_enabled", "local_llm_enabled", "smart_routing_enabled", "stt_free_tier_only"):

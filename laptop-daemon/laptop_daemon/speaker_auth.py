@@ -22,20 +22,41 @@ from typing import Any
 
 # Python snippet run inside hindi-dub-env (which has numpy + librosa) for one-shot enrollment
 VOICEPRINT_EXTRACTOR_CODE = r"""
-import json, sys, warnings, wave
+import json, os, sys, warnings, wave
+from pathlib import Path
 warnings.filterwarnings("ignore")
 import numpy as np
 import librosa
+try:
+    import torch as _torch
+    from speechbrain.inference.speaker import EncoderClassifier as _EcapaClassifier
+except Exception:
+    _torch = None
+    _EcapaClassifier = None
 try:
     from resemblyzer import VoiceEncoder as _VoiceEncoder, preprocess_wav as _preprocess_wav
 except Exception:
     _VoiceEncoder = None
     _preprocess_wav = None
 
+_ECAPA_ENC = None
 _GE2E_ENC = None
 
+def _trim_silence_for_speaker(y: np.ndarray, sr: int = 16000) -> np.ndarray:
+    rms = librosa.feature.rms(y=y, frame_length=400, hop_length=160)[0]
+    if rms.size < 4:
+        return y
+    thr = max(0.02, float(np.percentile(rms, 75)) * 0.20)
+    idx = np.where(rms >= thr)[0]
+    if idx.size < 3:
+        return y
+    start = max(0, int(idx[0]) * 160 - 800)
+    end = min(y.size, int(idx[-1]) * 160 + 1600)
+    trimmed = y[start:end]
+    return trimmed if trimmed.size >= int(sr * 0.25) else y
+
 def extract_voiceprint(wav_path: str) -> list[float] | None:
-    global _GE2E_ENC
+    global _ECAPA_ENC, _GE2E_ENC
     with wave.open(wav_path, "rb") as wf:
         raw = wf.readframes(wf.getnframes())
         sr = wf.getframerate()
@@ -47,13 +68,38 @@ def extract_voiceprint(wav_path: str) -> list[float] | None:
     if peak < 1e-4:
         return None
     y = y / peak
+    if sr != 16000:
+        y = librosa.resample(y, orig_sr=sr, target_sr=16000)
+        sr = 16000
+    y_speech = _trim_silence_for_speaker(y, sr)
 
-    # Prefer 256-dim neural GE2E d-vector speaker embedding (cleanly separates owner vs other people!)
+    # 1. Primary (Stage 1): 192-dim GPU ECAPA-TDNN (SpeechBrain VoxCeleb, 100% offline, ~9 ms on RTX 3050)
+    ecapa_dir = Path.home() / ".config/pixel-gemini-bridge/models/ecapa-tdnn"
+    if _EcapaClassifier is not None and _torch is not None and (ecapa_dir / "hyperparams.yaml").is_file():
+        try:
+            if _ECAPA_ENC is None:
+                dev = "cuda:0" if _torch.cuda.is_available() else "cpu"
+                _ECAPA_ENC = _EcapaClassifier.from_hparams(
+                    source=str(ecapa_dir),
+                    savedir=str(ecapa_dir),
+                    run_opts={"device": dev},
+                )
+            sig = _torch.from_numpy(y_speech.astype(np.float32)).unsqueeze(0)
+            with _torch.no_grad():
+                emb = _ECAPA_ENC.encode_batch(sig).squeeze().detach().cpu().numpy()
+            norm = float(np.linalg.norm(emb))
+            if norm > 1e-6:
+                emb = emb / norm
+                return [round(float(x), 6) for x in emb]
+        except Exception:
+            pass
+
+    # 2. Secondary: 256-dim neural GE2E d-vector (resemblyzer)
     if _VoiceEncoder is not None and _preprocess_wav is not None:
         try:
             if _GE2E_ENC is None:
                 _GE2E_ENC = _VoiceEncoder("cpu", verbose=False)
-            wav_proc = _preprocess_wav(y, source_sr=sr)
+            wav_proc = _preprocess_wav(y_speech, source_sr=sr)
             if wav_proc.size >= int(16000 * 0.25):
                 emb = _GE2E_ENC.embed_utterance(wav_proc)
                 norm = float(np.linalg.norm(emb))
@@ -244,10 +290,20 @@ class VoiceprintStore:
     def status(self) -> dict[str, Any]:
         self._reload_if_changed()
         samples = self._data.get("samples") or []
+        dim = len(samples[0]) if samples else 0
+        engine = (
+            "ecapa_tdnn_192"
+            if dim == 192
+            else "resemblyzer_256"
+            if dim == 256
+            else ("mfcc" if dim else "none")
+        )
         return {
             "enrolled": bool(samples),
             "sample_count": len(samples),
             "max_samples": self.MAX_SAMPLES,
+            "dim": dim,
+            "engine": engine,
             "owner": self._data.get("owner", "Sirus"),
             "updated_at": self._data.get("updated_at", 0),
         }

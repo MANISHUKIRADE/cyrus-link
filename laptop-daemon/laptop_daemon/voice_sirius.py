@@ -1156,8 +1156,11 @@ def record_and_enroll_voiceprint(
     if not emb:
         return {"ok": False, "error": "Could not extract voiceprint — please try speaking a full sentence."}
     vp = VoiceprintStore(config_dir)
-    if vp.status().get("enrolled"):
-        same_owner, sim = vp.verify(emb, threshold=0.55)
+    vp_st = vp.status()
+    if vp_st.get("enrolled") and vp_st.get("dim") == len(emb):
+        # ECAPA-TDNN (192-dim) has sharper separation than GE2E (256-dim)
+        enroll_min = 0.32 if len(emb) == 192 else 0.55
+        same_owner, sim = vp.verify(emb, threshold=enroll_min)
         if not same_owner:
             return {
                 "ok": False,
@@ -1635,8 +1638,9 @@ def run_voice_loop(
 
             cur_wake = cur_cfg.get("wake_word") or active_wake
             has_wake_phrase = extract_wake_command(transcript, cur_wake)[0]
-            # 2. Owner Voice Recognition (tightened): acoustic liveness + strict multi-criteria voiceprint!
-            vp_enrolled = vp_store.status()["enrolled"]
+            # 2. Owner Voice Recognition (Stage 1: GPU ECAPA-TDNN 192-dim + acoustic liveness)
+            vp_st = vp_store.status()
+            vp_enrolled = vp_st["enrolled"]
             if cur_cfg.get("voiceprint_enabled", True) and vp_enrolled:
                 live_ok, live_metrics = check_live_voice_acoustics(pcm_copy, SAMPLE_RATE)
                 if not live_ok:
@@ -1645,16 +1649,25 @@ def run_voice_loop(
                         flush=True,
                     )
                     continue
-                vp_thr = float(cur_cfg.get("voiceprint_threshold", 0.72))
+                is_ecapa = vp_st.get("dim") == 192
+                raw_thr = float(cur_cfg.get("voiceprint_threshold", 0.45 if is_ecapa else 0.72))
+                # If user upgraded from 256-dim resemblyzer to 192-dim ECAPA-TDNN, keep ECAPA threshold calibrated
+                vp_thr = min(raw_thr, 0.55) if (is_ecapa and raw_thr >= 0.65) else raw_thr
                 word_count = len(transcript.split())
-                # Short 2-3 word wake phrases ("Hey Cyrus") naturally score ~0.10-0.12 lower on GE2E than full sentences,
-                # while full commands and follow-up turns enforce the full threshold (0.72).
-                if has_wake_phrase and not in_followup and word_count <= 3:
-                    eff_thr = max(0.60, round(vp_thr - 0.12, 2))
-                elif has_wake_phrase and not in_followup and word_count <= 6:
-                    eff_thr = max(0.66, round(vp_thr - 0.06, 2))
+                if is_ecapa:
+                    if has_wake_phrase and not in_followup and word_count <= 3:
+                        eff_thr = max(0.32, round(vp_thr - 0.10, 2))
+                    elif has_wake_phrase and not in_followup and word_count <= 6:
+                        eff_thr = max(0.38, round(vp_thr - 0.05, 2))
+                    else:
+                        eff_thr = vp_thr
                 else:
-                    eff_thr = vp_thr
+                    if has_wake_phrase and not in_followup and word_count <= 3:
+                        eff_thr = max(0.60, round(vp_thr - 0.12, 2))
+                    elif has_wake_phrase and not in_followup and word_count <= 6:
+                        eff_thr = max(0.66, round(vp_thr - 0.06, 2))
+                    else:
+                        eff_thr = vp_thr
                 ok_speaker, sim = vp_store.verify(meta.get("embedding"), threshold=eff_thr)
                 if not ok_speaker:
                     print(

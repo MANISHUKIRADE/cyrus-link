@@ -476,17 +476,17 @@
 
           <div class="card">
             <div class="card-head">
-              <h3 class="card-title">Owner voice lock (256-dim Neural GE2E)</h3>
+              <h3 class="card-title">Owner voice lock (192-dim GPU ECAPA-TDNN)</h3>
               <span id="vp-badge" class="badge">Not enrolled</span>
             </div>
-            <p class="muted-note">100% local neural speaker verification. Record 2 to 3 short 4s samples of your voice so Cyrus ignores everyone else in the room.</p>
+            <p class="muted-note">100% local RTX GPU speaker verification (ECAPA-TDNN, ~9 ms). Record 3 short samples at your normal speaking distance so Cyrus ignores everyone else.</p>
             <label class="switch-row">
               <span>Only respond to my voice</span>
               <input id="cfg-vp-enabled" type="checkbox" class="switch" checked />
             </label>
             <div class="slider-field">
-              <div class="slider-top"><span>Match strictness</span><strong id="cfg-vp-thr-val">0.72</strong></div>
-              <input id="cfg-vp-thr" type="range" min="0.60" max="0.92" step="0.01" value="0.72" />
+              <div class="slider-top"><span>Match strictness</span><strong id="cfg-vp-thr-val">0.45</strong></div>
+              <input id="cfg-vp-thr" type="range" min="0.25" max="0.90" step="0.01" value="0.45" />
             </div>
             <div id="vp-prompt-box" style="background:rgba(167,139,250,0.08);border:1px solid rgba(167,139,250,0.28);border-radius:12px;padding:10px 12px;margin:8px 0 10px;">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
